@@ -9,15 +9,18 @@ ACT['portal.return'] = () => { PD.doc = null; goBackOr('client-view'); };
 ACT['portal.doc'] = d => {
   closeModal();
   const src = { proposal: S.proposals, contract: S.contracts, invoice: S.invoices, form: S.formSends }[d.kind].find(x => x.id === d.id); if (!src) return;
-  V.portalProject = src.projectId; PD.doc = { kind: d.kind, id: d.id }; PD.viaDoc = V.route !== 'client-view'; PD.step = 0; PD.pk = ''; PD.addons = []; SIG.strokes = []; SIG.mode = 'typed';
+  V.portalProject = src.projectId; PD.doc = { kind: d.kind, id: d.id }; PD.viaDoc = V.route !== 'client-view'; PD.step = 0; PD.pk = ''; PD.addons = []; PD.pgn = 0; PD.docId = ''; PD.stay = false; SIG.me = ''; SIG.spots = {}; SIG.strokes = []; SIG.mode = 'typed';
   const p = proj(src.projectId), now = nowISO();
-  if (d.kind === 'proposal' && !src.viewedAt && src.status !== 'draft') { src.viewedAt = now; if (src.status === 'sent') src.status = 'viewed'; log(p, 'proposal', 'Client opened the proposal'); }
-  if (d.kind === 'invoice' && !src.viewedAt && src.status !== 'draft') { src.viewedAt = now; log(p, 'invoice', `Client opened invoice ${src.number}`); }
-  if (d.kind === 'contract' && src.status === 'sent' && !src.audit.some(a => a.event === 'Opened by client')) src.audit.push({ ts: now, event: 'Opened by client' });
-  if (d.kind === 'proposal' && src.status === 'accepted') { const c = S.contracts.find(x => x.id === src.contractId); PD.step = c && c.clientSig ? 3 : 2; PD.pk = src.selected.packageId; PD.addons = src.selected.addonIds.slice(); }
+  const seen = typeof HOSTED === 'undefined' || !HOSTED || document.body.classList.contains('public');   // the studio looking at it is not the client opening it
+  if (seen && d.kind === 'proposal' && !src.viewedAt && src.status !== 'draft') { src.viewedAt = now; if (src.status === 'sent') src.status = 'viewed'; log(p, 'proposal', 'Client opened the proposal'); }
+  if (seen && d.kind === 'invoice' && !src.viewedAt && src.status !== 'draft') { src.viewedAt = now; log(p, 'invoice', `Client opened invoice ${src.number}`); }
+  if (seen && d.kind === 'contract' && src.status === 'sent' && !src.audit.some(a => a.event === 'Opened by client')) src.audit.push({ ts: now, event: 'Opened by client' });
+  if (d.kind === 'proposal' && src.final) { const inv = finalInv(src); PD.pk = (src.selected || {}).packageId || ''; if (src.status === 'accepted') PD.step = inv && inv.schedule.some(x => !x.paidAt) && !inv.schedule.some(x => x.paidAt) ? 3 : 4; }
+  else if (d.kind === 'proposal' && src.status === 'accepted') { const c = S.contracts.find(x => x.id === src.contractId); PD.step = c && c.clientSig ? 3 : 2; PD.pk = src.selected.packageId; PD.addons = src.selected.addonIds.slice(); }
   save(); go('client-view');
 };
 ACT['portal.home'] = () => { if (PD.viaDoc && V.cameFrom) { PD.viaDoc = false; return ACT['portal.return'](); } PD.doc = null; render(); };
+if (typeof pvTakeOver === 'function') pvTakeOver();   // from here on, looking at a client's page is always a preview (docdesign.js)
 CHG['portal.pick'] = v => { V.portalProject = v; PD.doc = null; render(); };
 
 function portalRows() {
@@ -64,14 +67,16 @@ CHG['pl.cover'] = () => { plRead(); plDraw(); };
 ACT['pl.off'] = d => { plRead(); delete PLK.o.style[d.k]; plDraw(); };
 ACT['pl.noimg'] = () => { plRead(); delete PLK.o.src; plDraw(); };
 CHG['pl.img'] = async (v, d, el) => { const f = el.files && el.files[0], lab = el.closest('label'); if (!f) return; plRead(); if (lab) lab.lastChild.textContent = 'Uploading…'; try { PLK.o.src = await pbUpload(f); } catch (e) { toast(e.message || 'That photo could not be uploaded.', 'bad'); } plDraw(); };
-FORM['pl.save'] = () => { plRead(); const p = proj(PLK.id), o = PLK.o; Object.keys(o.style).forEach(k => { if (!o.style[k]) delete o.style[k]; }); ['cover', 'title', 'note', 'src'].forEach(k => { if (!o[k]) delete o[k]; }); if (!Object.keys(o.style).length) delete o.style; if (Object.keys(o).length) p.portalLook = o; else delete p.portalLook; closeModal(); toast('Saved. Only this client sees it.'); commit(); };
-ACT['pl.reset'] = () => { const p = proj(PLK.id); delete p.portalLook; closeModal(); toast('Back to the look every client gets'); commit(); };
+FORM['pl.save'] = () => { plRead(); const p = proj(PLK.id), o = PLK.o; Object.keys(o.style).forEach(k => { if (!o.style[k]) delete o.style[k]; }); ['cover', 'title', 'note', 'src'].forEach(k => { if (!o[k]) delete o[k]; }); if (!Object.keys(o.style).length) delete o.style; if (Object.keys(o).length) p.portalLook = o; else delete p.portalLook; closeModal(); toast('Saved. Only this client sees it.'); commit();  if (typeof pvLooked === 'function') pvLooked(); };
+ACT['pl.reset'] = () => { const p = proj(PLK.id); delete p.portalLook; closeModal(); toast('Back to the look every client gets'); commit();  if (typeof pvLooked === 'function') pvLooked(); };
 ACT['pl.all'] = () => { closeModal(); ACT['cz.open']({ k: 'portal' }); };
 
+// The agreement of a proposal that is still open is signed inside that proposal, so it is not listed a second time.
+const inProposal = c => S.proposals.some(q => q.contractId && ['sent', 'viewed'].includes(q.status) && (q.contractId === c.id || (c.kind === 'extra' && q.contractId === c.parentId)));
 function clientTodos(p) {
   const out = [];
-  S.proposals.filter(x => x.projectId === p.id && ['sent', 'viewed'].includes(x.status)).forEach(x => out.push({ text: 'Review your proposal and choose a package', sub: x.title, kind: 'proposal', id: x.id, btn: 'Open proposal' }));
-  S.contracts.filter(x => x.projectId === p.id && x.status === 'sent' && (S.settings.payerView || !x.payerId)).forEach(x => out.push({ text: x.kind === 'amendment' || x.kind === 'addendum' ? 'Sign a change to your agreement' : 'Sign your agreement', sub: x.title, kind: 'contract', id: x.id, btn: 'Review and sign' }));
+  S.proposals.filter(x => x.projectId === p.id && ['sent', 'viewed'].includes(x.status)).forEach(x => out.push({ text: x.final ? 'Look over your booking, sign and pay' : `Review your proposal and choose ${czWord('a package')}`, sub: x.title, kind: 'proposal', id: x.id, btn: x.final ? 'Open' : 'Open proposal' }));
+  S.contracts.filter(x => x.projectId === p.id && x.status === 'sent' && (S.settings.payerView || !x.payerId) && !inProposal(x)).forEach(x => out.push({ text: x.kind === 'extra' ? 'Sign: ' + x.title : x.kind === 'amendment' || x.kind === 'addendum' ? 'Sign a change to your agreement' : 'Sign your agreement', sub: x.title, kind: 'contract', id: x.id, btn: 'Review and sign' }));
   S.invoices.filter(x => x.projectId === p.id && x.status !== 'draft').forEach(inv => { const part = inv.schedule.find(x => !x.paidAt); if (part) out.push({ text: `Pay your ${part.label.toLowerCase()}: ${money(part.amount)}`, sub: `Due ${fmtD(part.due)}${part.due < today() ? ' (past due)' : ''}`, kind: 'invoice', id: inv.id, btn: 'View and pay' }); });
   S.formSends.filter(x => x.projectId === p.id && x.status === 'sent').forEach(x => out.push({ text: 'Fill in: ' + (S.forms.find(f => f.id === x.formId)?.name || 'questionnaire'), sub: 'Takes about ten minutes', kind: 'form', id: x.id, btn: 'Start' }));
   return out;
@@ -99,11 +104,11 @@ function portalFonts(st) {
 function portalCover(p, c, pv) {
   const st = S.settings.studio, ct = contactOf(p), td = today(), days = p.eventDate ? dayDiff(p.eventDate, td) : null, f = v => esc(fill(v, p)).replace(/\n/g, '<br>');
   const kind = ['photo', 'split', 'plain'].includes(c.cover) ? c.cover : 'band', img = kind === 'photo' || kind === 'split' ? portalPhoto(c.src) : '';
-  return `<div class="portal-hero ph-${kind}${img ? ' has-img' : ''}">${img ? `<img class="ph-img" src="${esc(img)}" alt="">` : ''}<div class="ph-in"><div class="small ph-kick">${c.kicker ? f(c.kicker) : esc(st.name)}</div><h1>${pv ? esc(p.name) : c.title ? f(c.title) : esc(coupleName(ct))}</h1><p>${pv ? 'Payments from ' + esc(pv) + ' · ' : ''}${esc(fmtLong(p.eventDate))}${p.venue ? ' · ' + esc(p.venue) : ''}${days != null ? ` · ${days > 0 ? days + ' days to go' : days === 0 ? 'Today!' : 'Married ' + (-days) + ' days'}` : ''}</p>${c.note && !pv ? `<p class="ph-note">${f(c.note)}</p>` : ''}</div></div>`;
+  return `<div class="portal-hero ph-${kind}${img ? ' has-img' : ''}">${img ? `<img class="ph-img" src="${esc(img)}" alt="">` : ''}<div class="ph-in"><div class="small ph-kick">${c.kicker ? f(c.kicker) : esc(st.name)}</div><h1>${pv ? esc(p.name) : c.title ? f(c.title) : esc(coupleName(ct))}</h1><p>${pv ? 'Payments from ' + esc(pv) + ' · ' : ''}${p.eventDate ? esc(fmtLong(p.eventDate)) : ''}${p.venue ? (p.eventDate ? ' · ' : '') + esc(p.venue) : ''}${days != null ? ` · ${days > 0 ? days + ' days to go' : days === 0 ? 'Today!' : 'Married ' + (-days) + ' days'}` : ''}</p>${c.note && !pv ? `<p class="ph-note">${f(c.note)}</p>` : ''}</div></div>`;
 }
 function portalHome(p) {
   const c = contactOf(p), st = S.settings.studio, cfg = portalCfg(p), todos = clientTodos(p), H = k => esc(portalLabel(cfg, k));
-  const invs = S.invoices.filter(i => i.projectId === p.id && i.status !== 'draft'), pv = S.settings.payerView || '', cs = S.contracts.filter(x => x.projectId === p.id && x.status !== 'draft' && (pv || !x.payerId)), fss = S.formSends.filter(x => x.projectId === p.id && x.status === 'submitted');
+  const invs = S.invoices.filter(i => i.projectId === p.id && i.status !== 'draft'), pv = S.settings.payerView || '', cs = S.contracts.filter(x => x.projectId === p.id && x.status !== 'draft' && (pv || !x.payerId)), fss = S.formSends.filter(x => x.projectId === p.id && x.status === 'submitted' && (S.forms.find(f => f.id === x.formId) || {}).kind !== 'lead');   // the form they first came in through is the studio's own record, not one of their documents
   const ms = S.messages.filter(m => m.projectId === p.id && (m.dir === 'in' || !['queued', 'failed'].includes(m.status))).sort((a, b) => a.ts.localeCompare(b.ts)).slice(-8);
   const links = p.deliverables.filter(d => d.done && d.link), ab = cfg.about || {}, abImg = portalPhoto(ab.src), own = (cfg.links || []).filter(x => x && x.q && /^https:\/\/[^\s"'<>]+$/i.test(x.a || '')).slice(0, 12);
   const sec = {
@@ -114,7 +119,7 @@ function portalHome(p) {
     delivery: () => (links.length ? `<div class="card" data-sec="delivery"><div class="card-head"><h2>${H('delivery')}</h2></div><div class="row">${links.map(d => `<a class="btn primary" href="${esc(d.link)}" target="_blank" rel="noopener">${esc(d.name)}</a>`).join('')}</div></div>` : ''),
     payments: () => (!invs.length && !tipBlock(p) ? '' : `<div class="card" data-sec="payments"><div class="card-head"><h2>${H('payments')}</h2></div>${invs.length ? invs.map(inv => `<div class="list">${inv.schedule.map(x => `<div class="item"><div class="grow"><b>${esc(x.label)}</b><div class="small muted">${x.paidAt ? 'Paid' + (payDated(inv, x) ? ' ' + fmtD(ymd(new Date(x.paidAt))) : '') + (x.paidBy ? ' by ' + esc(x.paidBy) : '') : x.due ? 'Due ' + fmtD(x.due) : 'No due date yet'}</div></div><span class="num">${money(x.amount)}</span>${x.paidAt ? pill('Paid', 'good') : ''}</div>`).join('')}</div><button class="btn sm" style="margin-top:8px" data-act="portal.doc" data-kind="invoice" data-id="${inv.id}">Open invoice ${esc(inv.number)}</button>`).join('') : ''}${tipBlock(p)}</div>`),
     files: () => (typeof PORTAL_FILES !== 'undefined' && PORTAL_FILES.length ? `<div class="card" data-sec="files"><div class="card-head"><h2>${H('files')}</h2></div><div class="list">${PORTAL_FILES.map(f => `<div class="item"><div class="grow"><b>${esc(f.name)}</b></div><a class="btn sm" href="${f.url ? esc(f.url) : PORTAL_FILES_BASE + '/' + encodeURIComponent(f.id)}" ${f.url ? 'target="_blank" rel="noopener"' : 'download'}>${f.url ? 'Open' : 'Download'}</a></div>`).join('')}</div></div>` : ''),
-    documents: () => (!cs.length && !fss.length ? '' : `<div class="card" data-sec="documents"><div class="card-head"><h2>${H('documents')}</h2></div><div class="list">${cs.map(x => `<div class="item click" data-act="portal.doc" data-kind="contract" data-id="${x.id}"><div class="grow"><b>${esc(x.title)}</b><div class="small muted">${x.clientSig ? 'Signed ' + fmtD(ymd(new Date(x.clientSig.ts))) : signersOf(x) && x.signers.some(g => g.sig) ? x.signers.filter(g => g.sig).length + ' of ' + x.signers.length + ' signed' : 'Waiting for your signature'}</div></div>${x.clientSig ? pill('Signed', 'good') : pill('To sign', 'warn')}</div>`).join('')}${fss.map(x => `<div class="item"><div class="grow"><b>${esc(S.forms.find(f => f.id === x.formId)?.name || 'Questionnaire')}</b><div class="small muted">Completed ${fmtD(ymd(new Date(x.submittedAt)))}</div></div>${pill('Done', 'good')}</div>`).join('')}</div></div>`),
+    documents: () => (!cs.length && !fss.length ? '' : `<div class="card" data-sec="documents"><div class="card-head"><h2>${H('documents')}</h2></div><div class="list">${cs.map(x => `<div class="item click" data-act="portal.doc" data-kind="contract" data-id="${x.id}"><div class="grow"><b>${esc(x.title)}</b><div class="small muted">${x.clientSig ? 'Signed ' + fmtD(ymd(new Date(x.clientSig.ts))) : signersOf(x) && x.signers.some(g => g.sig) ? x.signers.filter(g => g.sig).length + ' of ' + x.signers.length + ' signed' : x.who === 'studio' ? 'For you to read' : 'Waiting for your signature'}</div></div>${x.clientSig ? pill('Signed', 'good') : x.who === 'studio' ? pill('To read') : pill('To sign', 'warn')}</div>`).join('')}${fss.map(x => `<div class="item"><div class="grow"><b>${esc(S.forms.find(f => f.id === x.formId)?.name || 'Questionnaire')}</b><div class="small muted">Completed ${fmtD(ymd(new Date(x.submittedAt)))}</div></div>${pill('Done', 'good')}</div>`).join('')}</div></div>`),
     timeline: () => (p.timeline.length ? `<div class="card" data-sec="timeline"><div class="card-head"><h2>${H('timeline')}</h2></div>${p.timeline.concat(typeof sunRows === 'function' ? sunRows(p.eventDate, p.place) : []).sort((a, b) => a.time.localeCompare(b.time)).map(r => `<div class="tl${r.sun ? ' tl-sun' : ''}"><time>${hm12(hm(r.time))}</time><div><b>${esc(r.title)}</b></div><span></span></div>`).join('')}</div>` : ''),
     links: () => (own.length && !pv ? `<div class="card" data-sec="links"><div class="card-head"><h2>${H('links')}</h2></div><div class="list">${own.map(x => `<div class="item"><div class="grow"><b>${esc(x.q)}</b></div><a class="btn sm" href="${esc(x.a)}" target="_blank" rel="noopener">Open</a></div>`).join('')}</div></div>` : ''),
     messages: () => `<div class="card" id="portal-msgs" data-sec="messages"${pv ? ' hidden' : ''}><div class="card-head"><h2>${H('messages')}</h2></div><div class="stack tight">${ms.map(m => `<div class="msg ${m.dir === 'in' ? 'out' : ''}">${m.dir === 'out' ? `<b>${esc(m.subject)}</b>\n` : ''}${m.dir === 'out' ? `<span class="mail-body" style="white-space:normal;display:block">${emailHtml(m.body)}</span>` : esc(m.body)}<small>${m.dir === 'in' ? 'You' : esc(st.owner)} · ${esc(fmtDT(m.ts))}</small></div>`).join('')}</div>
@@ -132,7 +137,7 @@ FORM['portal.msg'] = v => { receiveMessage(proj(v.id), v.body); toast('Message s
 function portalDoc(p) {
   const back = `<button class="btn sm ghost" data-act="portal.home" style="margin-bottom:10px">Back to your portal</button>`, d = PD.doc;
   if (d.kind === 'proposal') return back + proposalFlow(S.proposals.find(x => x.id === d.id), p);
-  if (d.kind === 'contract') { const c = S.contracts.find(x => x.id === d.id); return back + (c ? signBlock(c, p) : empty('This document was withdrawn', '')); }
+  if (d.kind === 'contract') { const c = S.contracts.find(x => x.id === d.id); const main = c && c.kind === 'extra' ? S.contracts.find(x => x.id === c.parentId) : c; if (c && c.kind === 'extra' && !PD.docId) PD.docId = c.id; return back + (!c ? empty('This document was withdrawn', '') : main && bundleList(main).length > 1 ? bundleView(main, p) : signBlock(c, p)); }
   if (d.kind === 'invoice') { const inv = S.invoices.find(x => x.id === d.id); return back + (inv ? payBlock(inv, p) : empty('This invoice was withdrawn', '')); }
   const fs = S.formSends.find(x => x.id === d.id), f = fs && S.forms.find(x => x.id === fs.formId);
   if (!fs || !f) return back + empty('This form was withdrawn', '');
@@ -140,11 +145,42 @@ function portalDoc(p) {
 }
 FORM['portal.form'] = (v, el) => { const fs = S.formSends.find(x => x.id === v.id), f = S.forms.find(x => x.id === fs.formId), ans = cfRead(el, f), miss = cfMissing(f, ans); if (miss.length) return toast('Please answer: ' + miss.join(', '), 'bad'); submitForm(fs, ans); toast('Questionnaire submitted'); commit(); };
 
+/* A designed proposal or contract. The page itself is drawn by the server (docPageFor) and shown in a frame of this same site, so its styles
+   and this page's never mix. This page then puts the contract's own words in, listens to the package buttons, and keeps the frame as tall as
+   its page. If the frame cannot be shown, the plain words stay where they are: nobody signs something they could not read. */
+const DDP = { html: {}, h: {} };
+const ddStyleOf = doc => (doc && doc.dz && (S.settings.docStyles || {})[doc.dz]) || (doc && doc.dz ? (x => (x ? docStyle(x) : null))(docDesignOf(doc)) : null);
+const ddHas = doc => !!(doc && doc.dz && ddStyleOf(doc));
+const ddKey = (kind, id) => kind + ':' + id + (kind === 'proposal' && PD.pgn ? ':' + PD.pgn : ''), ddSlug = doc => (((ddStyleOf(doc) || {}).slugs || [])[PD.pgn || 0] || ['']) [0];
+function ddFrame(kind, doc, plain) { const k = ddKey(kind, doc.id), run = typeof PVIN !== 'undefined' && PVIN ? pvRun : f => f(); setTimeout(() => run(() => ddMount(kind, doc.id)), 0); return `<div class="dd-doc" id="dd-doc" data-k="${esc(k)}">${plain ? `<div class="body" data-plain>${plain}</div>` : '<p class="small muted" data-plain style="padding:40px;text-align:center">Opening…</p>'}<iframe title="${esc(doc.title || 'Document')}" scrolling="no" style="height:${DDP.h[k] || 0}px"></iframe></div>`; }
+async function ddMount(kind, id) {
+  const k = ddKey(kind, id), box = document.getElementById('dd-doc'), f = box && box.dataset.k === k && box.querySelector('iframe'); if (!f || f.dataset.on) return; f.dataset.on = 1; const doc = (kind === 'contract' ? S.contracts : S.proposals).find(x => x.id === id); if (!doc) return;
+  try { const key = k + (doc.sentAt || ''); if (!DDP.html[key]) DDP.html[key] = await ddLoad(kind, id, kind === 'proposal' ? ddSlug(doc) : ''); if (!f.isConnected) return; f.onload = () => { try { ddReady(f, box, kind, doc, k); } catch (e) { /* the plain words stay */ } }; f.srcdoc = DDP.html[key]; } catch (e) { const pl = box.querySelector('[data-plain]'); if (kind === 'proposal' && pl) pl.textContent = 'This page could not be opened. Reload it to try again.'; }
+}
+// Inside the CRM the page is asked for with the login. On a client's own page public.js asks with their link instead.
+let ddLoad = async (kind, id, slug) => { const doc = (kind === 'contract' ? S.contracts : S.proposals).find(x => x.id === id), x = docDesignOf(doc); return (await api('POST', '/api/site/preview', { site: x.live || x.site, page: slug || '', live: true, doc: Object.assign(docCtx(kind, doc), { real: true }) })).html; };
+function ddReady(f, box, kind, doc, k) {
+  const d = f.contentDocument, w = f.contentWindow; if (!d || !d.body || !d.querySelector('main')) return;
+  if (kind === 'contract') { let t = d.querySelector('[data-terms]'); if (!t) { const s = d.createElement('section'); s.className = 'dtm'; s.innerHTML = '<div class="dd-in dd-terms" data-terms></div>'; d.querySelector('main').appendChild(s); t = s.firstChild; } t.innerHTML = contractBody(doc.bodyFinal, false, doc); }
+  const pl = box.querySelector('[data-plain]'); if (pl) pl.hidden = true; const fit = () => { if (!f.isConnected) return; const h = Math.ceil(d.body.getBoundingClientRect().height); if (h > 50 && Math.abs(h - (DDP.h[k] || 0)) > 1) { DDP.h[k] = h; f.style.height = h + 'px'; } else if (h > 50) f.style.height = h + 'px'; };
+  new w.ResizeObserver(fit).observe(d.body); fit(); if (d.fonts && d.fonts.ready) d.fonts.ready.then(fit); ddMark(d);
+  d.addEventListener('click', e => { const el = e.target.closest && e.target.closest('[data-pk],[data-spot],a[href^="#"]'); if (!el) return; if (el.dataset.spot) { e.preventDefault(); return typeof PV === 'object' && PV ? pvRun(() => ACT['sig.spot'](el.dataset)) : ACT['sig.spot'](el.dataset); } if (el.dataset.pk) { e.preventDefault(); PD.pk = el.dataset.pk; ddMark(d); if (typeof PV === 'object' && PV) pvRun(ddBarSync); else ddBarSync(); return; }
+    const to = el.getAttribute('href').slice(1); e.preventDefault(); if (kind === 'proposal' && (to === '' || /^page-/.test(to))) { const n = ddSlugs(doc).findIndex(s => s[0] === to.replace(/^page-/, '')); if (n >= 0 && n !== (PD.pgn || 0)) { if (typeof PV === 'object' && PV) { pvRun(() => ACT['pp.page']({ n })); pvDraw(); } else ACT['pp.page']({ n }); } return; } if (to === 'dd-sign') { const s = document.getElementById('sign-form') || document.getElementById('dd-after'); if (s) s.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; } const t = d.getElementById(to); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+}
+const ddMark = d => d.querySelectorAll('[data-pk]').forEach(x => { const on = x.dataset.pk === PD.pk; x.setAttribute('aria-pressed', String(on)); const b = x.querySelector('.dk-b'); if (b) b.textContent = on ? 'Chosen' : 'Choose'; });
+// The bar under a designed proposal: what was chosen, and the way on. It is brought up to date in place, so the page never jumps.
+const ddBarHTML = (pr, hasAdds) => { const k = PD.pk && pkg(PD.pk), pgs = ddSlugs(pr).length, n = PD.pgn || 0; if (pgs > 1 && n < pgs - 1 && !k) return `<span class="grow small muted">Page ${n + 1} of ${pgs}</span>${n ? `<button class="btn" data-act="pp.page" data-n="${n - 1}">Back</button>` : ''}<button class="btn primary" data-act="pp.page" data-n="${n + 1}">Next</button>`; return `${pgs > 1 && n ? `<button class="btn" data-act="pp.page" data-n="${n - 1}">Back</button>` : ''}<span class="grow">${k ? `<b>${esc(k.name)}</b> ${pkgMoney(k)}` : (S.settings.studio || {}).kind === 'other' ? 'Choose an option above' : `Choose ${czWord('a package')} above`}</span>${hasAdds ? `<button class="btn primary" data-act="pp.step" data-s="1" ${k ? '' : 'disabled'}>Continue</button>` : `<button class="btn primary" data-act="pp.accept" data-id="${pr.id}" ${k ? '' : 'disabled'}>Continue to the agreement</button>`}`; };
+const ddBarSync = () => { const b = document.getElementById('dd-bar'), pr = PD.doc && S.proposals.find(x => x.id === PD.doc.id); if (b && pr) b.innerHTML = ddBarHTML(pr, propPlans(pr).length > 1 || (pr.addonIds || []).some(id => S.addons.some(a => a.id === id))); };
+
+// The payment plans a client may choose between. A proposal always has one; the studio can offer more.
+const propPlans = pr => [pr.planTplId].concat(pr.planIds || []).filter((id, i, a) => id && a.indexOf(id) === i).map(id => S.planTpls.find(t => t.id === id) || (pr.plansNow || []).find(t => t.id === id)).filter(Boolean);
+CHG['pp.plan'] = v => { PD.plan = v; render(); };
 function proposalFlow(pr, p) {
   if (!pr) return empty('This proposal was withdrawn', '');
   if (pr.status === 'draft') return `<div class="doc">${empty('Not sent yet', 'Send this proposal to the client before previewing their view.')}</div>`;
-  const other = (S.settings.studio || {}).kind === 'other', c = S.contracts.find(x => x.id === pr.contractId), inv = S.invoices.find(x => x.id === pr.invoiceId), hasAdds = (pr.addonIds || []).some(id => S.addons.some(a => a.id === id));
-  const names = [other ? 'Choose your option' : 'Choose your package', 'Add-ons', 'Sign agreement', inv && inv.schedule[0] ? 'Pay: ' + inv.schedule[0].label : other ? 'Pay' : 'Pay retainer'];
+  if (pr.final) return finalFlow(pr, p);
+  const other = (S.settings.studio || {}).kind === 'other', c = S.contracts.find(x => x.id === pr.contractId), inv = S.invoices.find(x => x.id === pr.invoiceId), plans = propPlans(pr), realAdds = (pr.addonIds || []).some(id => S.addons.some(a => a.id === id)), hasAdds = realAdds || plans.length > 1;
+  const names = [other ? 'Choose your option' : `Choose your ${czWord('package')}`, !realAdds ? 'How you pay' : plans.length > 1 ? 'Add-ons and payments' : 'Add-ons', 'Sign agreement', inv && inv.schedule[0] ? 'Pay: ' + inv.schedule[0].label : other ? 'Pay' : 'Pay retainer'];
   const paid = inv && inv.schedule[0] && inv.schedule[0].paidAt;
   // The steps the client is shown. With no add-ons on offer that step is left out, so they never land on an empty screen.
   const shown = [0, 1, 2, 3].filter(i => i !== 1 || hasAdds), at = Math.max(0, shown.indexOf(PD.step));
@@ -153,41 +189,49 @@ function proposalFlow(pr, p) {
   if (PD.step === 0) {
     const pks = pr.packageIds.map(id => pkg(id)).filter(Boolean), packs = b => `${ppPacks(pks, b, { live: true, sel: PD.pk })}
       <div class="modal-foot">${hasAdds ? `<button class="btn primary" data-act="pp.step" data-s="1" ${PD.pk ? '' : 'disabled'}>Continue</button>` : `<button class="btn primary" data-act="pp.accept" data-id="${pr.id}" ${PD.pk ? '' : 'disabled'}>Continue to the agreement</button>`}</div>`;
+    if (ddHas(pr)) return `<div class="dd-wrap">${ddFrame('proposal', pr)}<div class="dd-bar" id="dd-bar">${ddBarHTML(pr, hasAdds)}</div></div>`;
     body = pr.page ? ppPage(pr, p, { packages: packs }) : `<p style="margin-bottom:14px;white-space:pre-wrap">${esc(pr.message)}</p>${packs(null)}`;
   } else if (PD.step === 1) {
-    const k = pkg(PD.pk), adds = pr.addonIds.map(id => S.addons.find(a => a.id === id)).filter(Boolean), total = k.price + adds.filter(a => PD.addons.includes(a.id)).reduce((s, a) => s + a.price, 0);
-    body = `<p class="muted" style="margin-bottom:10px">Optional extras for ${esc(k.name)}.</p><div class="stack tight">${adds.map(a => `<label class="todo"><input type="checkbox" data-chg="pp.addon" data-id="${a.id}" ${PD.addons.includes(a.id) ? 'checked' : ''} id="pp-ad-${a.id}" style="accent-color:var(--accent)"><div class="grow"><b>${esc(a.name)}</b></div><span class="num">${money(a.price)}</span></label>`).join('') || '<p class="muted">No add-ons offered with this proposal.</p>'}</div>
-      <div class="card" style="margin-top:14px;background:var(--surface-2)"><div class="row between"><b>Your total</b><b class="num" style="font-size:20px">${money(total)}</b></div></div>
+    const k = pkg(PD.pk), adds = pr.addonIds.map(id => S.addons.find(a => a.id === id)).filter(Boolean), plan = plans.find(t => t.id === PD.plan) || plans[0], base = k.price + adds.filter(a => PD.addons.includes(a.id)).reduce((s, a) => s + a.price, 0), net = r2(base * (1 + (Number((plan || {}).adj) || 0) / 100)), rate = Number(S.settings.taxRate) || 0, note = rate && S.settings.taxShow === 'note', tax = rate && !note ? r2(net * rate / 100) : 0, total = r2(net + tax), when = plan && plan.parts ? buildSchedule(total, plan, p) : [];
+    body = `${plans.length > 1 ? `<h3>How would you like to pay?</h3><div class="stack tight" style="margin:8px 0 20px" role="radiogroup">${plans.map(t => `<label class="todo"><input type="radio" name="pp-plan" data-chg="pp.plan" value="${t.id}" ${plan.id === t.id ? 'checked' : ''} style="accent-color:var(--accent)"><div class="grow"><b>${esc(t.name)}</b><div class="small muted">${esc(planWords(t))}</div></div><span class="num">${Number(t.adj) ? `${t.adj > 0 ? '+' : ''}${t.adj}%` : ''}</span></label>`).join('')}</div>` : ''}${realAdds ? `<p class="muted" style="margin-bottom:10px">Optional extras for ${esc(k.name)}.</p>` : ''}<div class="stack tight">${adds.map(a => `<label class="todo"><input type="checkbox" data-chg="pp.addon" data-id="${a.id}" ${PD.addons.includes(a.id) ? 'checked' : ''} id="pp-ad-${a.id}" style="accent-color:var(--accent)"><div class="grow"><b>${esc(a.name)}</b></div><span class="num">${money(a.price)}</span></label>`).join('') || ''}</div>
+      <div class="card" style="margin-top:14px;background:var(--surface-2)"><div class="row between"><b>Your total</b><b class="num" style="font-size:20px">${money(total)}</b></div>${tax ? `<p class="small muted" id="pp-tax" style="margin-top:6px">${money(net)} plus ${money(tax)} sales tax (${esc(rate)}%).</p>` : note ? '<p class="small muted" id="pp-tax" style="margin-top:6px">Sales tax not included.</p>' : ''}${when.length > 1 && !note ? `<details class="pp-when" style="margin-top:8px"><summary class="small">See all ${when.length} payments</summary><div class="list">${when.map(x => `<div class="item"><span class="grow">${esc(x.label)}<span class="small muted"> · ${esc(fmtD(x.due))}</span></span><span class="num">${money(x.amount)}</span></div>`).join('')}</div></details>` : ''}${pkgMonthly(k) ? `<p class="small muted" style="margin-top:6px">Then ${money(pkgMonthly(k))} every month, month to month.</p>` : ''}</div>
       <div class="modal-foot"><button class="btn" data-act="pp.step" data-s="0">Back</button><button class="btn primary" data-act="pp.accept" data-id="${pr.id}">Continue to the agreement</button></div>`;
   } else if (PD.step === 2) {
-    body = c ? signBlock(c, p, true) : empty('Agreement missing', '');
+    body = c ? (bundleList(c).length > 1 ? bundleView(c, p, true) : signBlock(c, p, true)) : empty('Agreement missing', '');
   } else {
     body = inv ? payBlock(inv, p, true) + (paid ? `<div class="note" style="margin-top:14px;border-color:var(--good);color:var(--good)">${p.eventDate && !other ? `<b>You are booked!</b> ${esc(fmtLong(p.eventDate))} is officially yours.` : '<b>You are in.</b> Thank you. Your payment is recorded.'}</div>` : '') : empty('Invoice missing', '');
   }
   // A designed proposal brings its own background, colors, fonts and width; the later steps (extras, agreement, payment) sit on a card in the same design.
-  if (pr.page) return `<div class="pp pp-doc" style="${esc(ppVars(pr.page.style))}"><div class="pp-in">${PD.step === 0 ? body : `<div class="pp-b pp-top"><h1>${esc(pr.title)}</h1>${steps}</div><div class="pp-b"><div class="pp-card">${body}</div></div>`}</div></div>`;
+  const look = ddHas(pr) ? ddStyleOf(pr) : pr.page && pr.page.style; if (look && ddHas(pr)) ppFonts(look);
+  if (look) return `<div class="pp pp-doc" style="${esc(ppVars(look))}"><div class="pp-in">${PD.step === 0 ? body : `<div class="pp-b pp-top"><h1>${esc(pr.title)}</h1>${steps}</div><div class="pp-b"><div class="pp-card">${body}</div></div>`}</div></div>`;
   return `<div class="doc" style="max-width:820px"><h1>${esc(pr.title)}</h1><p class="muted" style="margin-bottom:14px">From ${esc(S.settings.studio.owner)} at ${esc(S.settings.studio.name)}</p>${steps}${body}</div>`;
 }
 ACT['pp.pk'] = d => { PD.pk = d.id; render(); };
-ACT['pp.step'] = d => { PD.step = Number(d.s); render(); };
+// A new step starts at the top of the page, wherever the last one was left. (A client's page redraws when the server answers, so twice.)
+const ppTop = () => [60, 700].forEach(ms => setTimeout(() => { const e = document.querySelector('.stepbar, .dd-doc, .doc h1'); if (e && e.getBoundingClientRect().top < 0) e.scrollIntoView({ block: 'start' }); }, ms));
+ACT['pp.step'] = d => { PD.step = Number(d.s); render(); ppTop(); };
 CHG['pp.addon'] = (on, d) => { PD.addons = on ? [...new Set([...PD.addons, d.id])] : PD.addons.filter(x => x !== d.id); render(); };
-ACT['pp.accept'] = d => { const pr = S.proposals.find(x => x.id === d.id); selectProposal(pr, PD.pk, PD.addons); PD.step = 2; SIG.strokes = []; commit(); };
+ACT['pp.accept'] = d => { const pr = S.proposals.find(x => x.id === d.id); selectProposal(pr, PD.pk, PD.addons, { planId: PD.plan || '' }); PD.step = 2; SIG.strokes = []; commit(); ppTop(); };
 
+const bundleOf = c => { const m = c.kind === 'extra' ? S.contracts.find(x => x.id === c.parentId) : c; return !!m && bundleList(m).length > 1; };   // shown with others: bundleView has the way on
 function signBlock(c, p, inFlow) {
   const signed = !!c.clientSig, cn = contactOf(p), list = signersOf(c), left = list ? list.filter(g => !g.sig) : [];
-  return `<div class="${inFlow ? '' : 'doc'}">${signed ? '' : `<div class="sign-jump"><span class="small muted">Read it through, then sign at the end.</span><button type="button" class="btn sm" data-act="portal.toSign">Go to the signature</button></div>`}<div class="body">${contractBody(c.bodyFinal)}</div>
-    <div class="grid g2" style="margin-top:16px">${list ? list.map(g => `<div class="sigbox"><h4>${esc(g.name)}</h4>${g.sig ? sigView(g.sig) : '<span class="muted small">Not signed yet</span>'}</div>`).join('') : `<div class="sigbox"><h4>Your signature</h4>${signed ? sigView(c.clientSig) : '<span class="muted small">Sign below</span>'}</div>`}<div class="sigbox"><h4>${esc(S.settings.studio.name)}</h4>${sigView(c.studioSig)}</div></div>
-    ${signed ? (inFlow ? `<div class="modal-foot"><button class="btn primary" data-act="pp.step" data-s="3">Continue to payment</button></div>` : `<div class="note" style="margin-top:14px">Signed on ${esc(fmtDT(c.clientSig.ts))}. A copy stays in your portal.</div>${(() => { const due = S.invoices.filter(i => i.projectId === p.id && i.status !== 'draft').map(i => [i, i.schedule.find(x => !x.paidAt)]).find(x => x[1]); return due ? `<div class="modal-foot"><button class="btn primary" data-act="portal.doc" data-kind="invoice" data-id="${due[0].id}" id="sign-next">Next: ${esc(due[1].label)}, ${money(due[1].amount)}</button></div>` : ''; })()}`) : `
-    <form data-form="portal.sign" class="stack sign-form" id="sign-form" style="margin-top:16px"><input type="hidden" name="id" value="${c.id}">
+  return `<div class="${inFlow ? '' : 'doc'}">${signed ? '' : `<div class="sign-jump" id="sign-jump">${jumpHTML(c)}</div>`}${ddHas(c) ? ddFrame('contract', c, contractBody(c.bodyFinal, false, c)) : `<div class="body">${contractBody(c.bodyFinal, false, c)}</div>`}
+    <div class="grid g2" style="margin-top:16px" id="dd-after">${sigBoxes(c, 'Your signature')}</div>
+    ${signed ? (inFlow ? (bundleOf(c) ? '' : `<div class="modal-foot"><button class="btn primary" data-act="pp.step" data-s="3">Continue to payment</button></div>`) : `<div class="note" style="margin-top:14px">Signed on ${esc(fmtDT(c.clientSig.ts))}. A copy stays in your portal.</div>${(() => { const due = S.invoices.filter(i => i.projectId === p.id && i.status !== 'draft').map(i => [i, i.schedule.find(x => !x.paidAt)]).find(x => x[1]); return due ? `<div class="modal-foot"><button class="btn primary" data-act="portal.doc" data-kind="invoice" data-id="${due[0].id}" id="sign-next">Next: ${esc(due[1].label)}, ${money(due[1].amount)}</button></div>` : ''; })()}`) : `
+    <form data-form="portal.sign" class="stack sign-form" id="sign-form" style="margin-top:16px"><input type="hidden" name="id" value="${c.id}"><input type="hidden" name="at" value="${esc(c.sentAt || '')}">
+      ${(() => { const l = (list || []).some(g => g.sig) ? [] : usedBlanks(c).filter(blankOpen); return l.length ? `<div class="stack" id="sign-blanks"><h3>Fill these in first</h3>${l.map(x => `<label class="field"><span>${esc(x.name)}${x.req ? ' *' : ''}</span><input class="inp" name="bl_${esc(x.id)}" data-blin="${esc(x.id)}" ${x.req ? 'required' : ''} maxlength="500" placeholder="${esc(x.ph || '')}" value="${esc((SIG.fills || {})[x.id] != null ? SIG.fills[x.id] : (c.vals || {})[x.id] || '')}"></label>`).join('')}</div>` : ''; })()}
       <div class="seg" style="align-self:flex-start"><button type="button" class="${SIG.mode === 'typed' ? 'on' : ''}" data-act="sig.mode" data-m="typed">Type it</button><button type="button" class="${SIG.mode === 'drawn' ? 'on' : ''}" data-act="sig.mode" data-m="drawn">Draw it</button></div>
-      ${left.length > 1 ? `<div class="note">${left.length} people still need to sign: ${esc(left.map(g => g.name).join(' and '))}. Each person signs in their own name, one at a time.</div>${sel('Who is signing now?', 'signerId', left.map(g => [g.id, g.name]), SIG.who && left.some(g => g.id === SIG.who) ? SIG.who : left[0].id, { attrs: 'data-chg="sig.who"' })}` : `<input type="hidden" name="signerId" value="${left.length ? left[0].id : ''}">`}
-      ${fld('Your full legal name', 'name', left.length ? (left.find(g => g.id === SIG.who) || left[0]).name : cn.name, { req: 1, id: 'sig-name' })}
+      ${left.length > 1 ? `<div class="note">${left.length} people still need to sign: ${esc(left.map(g => g.name).join(' and '))}. Each person signs in their own name, one at a time.</div>${sel('Who is signing now?', 'signerId', left.map(g => [g.id, g.name]), (sigNow(c) || left[0]).id, { attrs: 'data-chg="sig.who"' })}` : `<input type="hidden" name="signerId" value="${left.length ? left[0].id : ''}">`}
+      ${fld('Your full legal name', 'name', left.length ? SIG.name && SIG.me === (sigNow(c) || {}).name ? SIG.name : (sigNow(c) || left[0]).name : cn.name, { req: 1, id: 'sig-name' })}
       ${SIG.mode === 'drawn' ? `<div><canvas class="sigpad" id="sigpad" width="600" height="150" aria-label="Signature pad"></canvas><button type="button" class="btn sm ghost" data-act="sig.clear" style="margin-top:4px">Clear</button></div>` : ''}
       ${chk('I have read this agreement and agree that this electronic signature is my signature.', 'agree', false, { attrs: 'required', id: 'sig-agree' })}
       <div><button class="btn primary">Sign agreement</button></div></form>`}</div>`;
 }
+// Typing in a blank fills every spot it has in the agreement, also inside a designed one.
+document.addEventListener('input', e => { const id = e.target.dataset && e.target.dataset.blin; if (!id) return; SIG.fills = Object.assign({}, SIG.fills, { [id]: e.target.value }); const docs = [document].concat([...document.querySelectorAll('iframe')].map(f => { try { return f.contentDocument; } catch (x) { return null; } }).filter(Boolean)); docs.forEach(d => d.querySelectorAll(`[data-bl="${id}"]`).forEach(s => { s.textContent = e.target.value.trim() || s.dataset.ph; s.classList.toggle('on', !!e.target.value.trim()); })); });
 ACT['sig.mode'] = d => { SIG.mode = d.m; SIG.strokes = []; render(); };
-CHG['sig.who'] = v => { SIG.who = v; SIG.strokes = []; render(); };
+CHG['sig.who'] = v => { SIG.who = v; SIG.me = ''; SIG.name = ''; SIG.spots = {}; SIG.strokes = []; render(); };
 ACT['sig.clear'] = () => { SIG.strokes = []; drawSig(); };
 function drawSig() {
   const cv = $('#sigpad'); if (!cv) return; const g = cv.getContext('2d'); g.clearRect(0, 0, 600, 150); g.lineWidth = 2.5; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = getComputedStyle(document.body).color;
@@ -203,41 +247,58 @@ function afterRender() {
 FORM['portal.sign'] = v => {
   const c = S.contracts.find(x => x.id === v.id); if (!v.agree) return toast('Check the box to confirm your signature.', 'bad');
   if (SIG.mode === 'drawn' && SIG.strokes.reduce((n, s) => n + s.length, 0) < 8) return toast('Draw your signature in the box first.', 'bad');
-  signContract(c, { name: v.name, mode: SIG.mode, strokes: SIG.mode === 'drawn' ? SIG.strokes : null, signerId: v.signerId || '' }); SIG.strokes = []; SIG.who = '';
+  if (spotsLeft(c).length) { const n = spotsLeft(c).length; toast(n === 1 ? 'One place inside the agreement still needs your signature.' : `${n} places inside the agreement still need your signature.`, 'bad'); spotGo(c); return; }
+  const me0 = sigNow(c); signContract(c, { spots: spotsFor(c, me0 ? me0.id : ''), at: v.at || '', name: v.name, mode: SIG.mode, strokes: SIG.mode === 'drawn' ? SIG.strokes : null, signerId: v.signerId || '' }, { fills: Object.fromEntries(Object.keys(v).filter(k => /^bl_/.test(k)).map(k => [k.slice(3), v[k]])) }); SIG.strokes = []; SIG.who = ''; SIG.fills = {}; SIG.spots = {}; SIG.me = me0 ? me0.name : v.name; SIG.name = v.name;
   // How many people still have to sign after this one. (On a client's own page the signature is confirmed by the server a moment later.)
   const mine = v.signerId || ((signersOf(c) || []).find(g => !g.sig) || {}).id, more = signersOf(c) ? c.signers.filter(g => !g.sig && g.id !== mine).length : 0;
-  if (!more && PD.doc && PD.doc.kind === 'proposal') PD.step = 3; toast(more ? `Signed. ${more} more ${more === 1 ? 'signature is' : 'signatures are'} needed.` : 'Agreement signed'); commit();
+  const bun = bundleOf(c), m0 = c.kind === 'extra' ? S.contracts.find(x => x.id === c.parentId) : c, rest = bun ? bundleList(m0).filter(x => x !== c && needsMe(x, '')).length : 0; PD.docId = ''; if (!more && !rest && PD.doc && PD.doc.kind === 'proposal') PD.step = 3; if (rest) ppTop(); toast(rest && !more ? `Signed. ${rest} more document${rest === 1 ? '' : 's'} to sign.` : more ? `Signed. ${more} more ${more === 1 ? 'signature is' : 'signatures are'} needed.` : 'Agreement signed'); commit();
 };
 
-// An optional tip, from the wedding date on. The client picks the amount; the server sets the limits and Stripe collects it.
-function tipBlock(p) {
-  const pm = typeof ME === 'object' && ME && ME.config ? Object.assign({}, S.settings.payments, ME.config) : S.settings.payments, given = p.tips || [];
-  if (!pm.tips || !pm.stripe || !p.eventDate || p.eventDate > today() || S.settings.payerView) return '';
-  const sum = given.reduce((n, t) => n + t.amount, 0);
-  return `<div class="tip"><div class="tip-head"><b>${given.length ? 'Thank you for the tip' : 'Leave a tip'}</b><span class="small muted">${given.length ? `You gave ${money(sum)}.` : `Optional. It goes straight to ${esc(String(S.settings.studio.name || 'the studio').replace(/\.+$/, ''))}.`}</span></div>
-    <div class="tip-row">${[50, 100, 200].map(n => `<button class="btn" data-act="portal.tip" data-amt="${n}">${money(n)}</button>`).join('')}<form class="tip-own" data-form="portal.tipOwn"><input class="inp" name="amt" inputmode="decimal" autocomplete="off" placeholder="Other amount" aria-label="Other tip amount"><button class="btn">Tip</button></form></div></div>`;
+/* Tips. On its own (tipBlock), beside a payment (tipAdd), or as one sentence. When it shows is tipNow in engine.js; the client picks the
+   amount, the server checks it again, and Stripe collects it once. */
+const tipPm = () => (typeof ME === 'object' && ME && ME.config ? Object.assign({}, S.settings.payments, ME.config) : S.settings.payments);
+// A link typed in the sentence can be pressed. Venmo, Cash App and PayPal addresses work without https in front.
+const tipLinks = t => esc(t).replace(/\n/g, '<br>').replace(/(^|[\s(>])((?:https:\/\/)?(?:[\w-]+\.)*(?:venmo\.com|cash\.app|paypal\.me|[\w-]+\.[a-z]{2,10})\/[^\s<]*[^\s<.,;:!?)])/gi, (m, a, u) => `${a}<a href="${/^https:/i.test(u) ? u : 'https://' + u}" target="_blank" rel="noopener">${u}</a>`);
+const tipWords = () => { const c = tipCfg(); return `<div class="tip tip-words"><p>${c.title ? `<b>${esc(c.title)}</b><br>` : ''}${tipLinks(c.words)}</p></div>`; };
+function tipBlock(p, force) {
+  const c = tipCfg(), pm = tipPm(), given = p.tips || []; if (S.settings.payerView || !c.on || !(force || tipNow(p))) return ''; if (c.mode === 'words') return tipWords(); if (!pm.stripe) return '';
+  const sum = given.reduce((n, t) => n + t.amount, 0), auto = p.autopay && p.autopay.on;
+  return `<div class="tip"><div class="tip-head"><b>${given.length ? 'Thank you for the tip' : esc(c.title || 'Leave a tip')}</b><span class="small muted">${given.length ? `You gave ${money(sum)}.` : `Optional. It goes straight to ${esc(String(S.settings.studio.name || 'the studio').replace(/\.+$/, ''))}.`}${auto ? ' One time only. It is never added to your automatic payments.' : ''}</span></div>
+    <div class="tip-row">${c.picks.map(n => `<button class="btn" data-act="portal.tip" data-amt="${n}">${money(n)}</button>`).join('')}<form class="tip-own" data-form="portal.tipOwn"><input class="inp" name="amt" inputmode="decimal" autocomplete="off" placeholder="Other amount" aria-label="Other tip amount"><button class="btn">Tip</button></form></div></div>`;
 }
+// Beside a card payment: a tip added to that one payment.
+const TIPADD = { part: '', amt: 0, own: false };
+const tipAddOn = part => (TIPADD.part === part.id ? TIPADD.amt : 0);
+function tipAdd(p, inv, part) {
+  const c = tipCfg(), pm = tipPm(); if (S.settings.payerView || !(tipNow(p, inv, part) || tipNow(p))) return ''; if (c.mode === 'words') return tipWords(); if (!pm.stripe) return '';
+  if (p.autopay && p.autopay.on) return tipBlock(p, true);
+  const amt = tipAddOn(part), own = TIPADD.part === part.id && TIPADD.own, b = (n, l) => `<button type="button" class="btn sm${!own && amt === n ? ' primary' : ''}" data-act="portal.tipAdd" data-part="${part.id}" data-amt="${n}" aria-pressed="${!own && amt === n}">${l}</button>`;
+  return `<div class="tip tip-add"><div class="tip-head"><b>${esc(c.title || 'Add a tip')}</b><span class="small muted">Optional, and only for this payment.</span></div><div class="tip-row">${b(0, 'No tip')}${c.picks.map(n => b(n, money(n))).join('')}<button type="button" class="btn sm${own ? ' primary' : ''}" data-act="portal.tipAdd" data-part="${part.id}" data-amt="own" aria-pressed="${own}">Other</button>${own ? `<input class="inp" id="tip-own" inputmode="decimal" autocomplete="off" value="${amt || ''}" placeholder="Amount" aria-label="Tip amount" data-chg="portal.tipOwnAdd" data-part="${part.id}" style="width:110px">` : ''}</div></div>`;
+}
+ACT['portal.tipAdd'] = d => { TIPADD.own = d.amt === 'own'; TIPADD.part = d.part; TIPADD.amt = TIPADD.own ? 0 : Number(d.amt) || 0; render(); if (TIPADD.own) { const i = document.getElementById('tip-own'); if (i) i.focus(); } };
+CHG['portal.tipOwnAdd'] = (v, d) => { const n = Math.round(Number(String(v).replace(/[^0-9.]/g, '')) * 100) / 100; TIPADD.part = d.part; TIPADD.own = true; if (v && !(n >= 1 && n <= 5000)) { TIPADD.amt = 0; toast('Enter a tip between ' + money(1) + ' and ' + money(5000) + '.', 'bad'); } else TIPADD.amt = n || 0; render(); };
 ACT['portal.tip'] = () => toast('Tips open for the client from their own portal link.');
 FORM['portal.tipOwn'] = () => toast('Tips open for the client from their own portal link.');
 function payBlock(inv, p, inFlow) {
-  const t = invTotals(inv), next = inv.schedule.find(x => !x.paidAt), link = inv.payLink || S.settings.payments.link, pm = typeof ME === 'object' && ME && ME.config ? Object.assign({}, S.settings.payments, ME.config) : S.settings.payments, stripe = !!pm.stripe, online = (pm.stripe ? 1 : 0) + (pm.paypal ? 1 : 0) + (pm.square ? 1 : 0), test = !online && pm.test !== false, ap = p.autopay || {}, left = inv.schedule.filter(x => !x.paidAt).length, wise = next ? wiseUrl(S.settings.payments.wise, next.amount, S.settings.currency, inv.number) : '', bank = String(S.settings.payments.bank || '').trim();
+  const t = invTotals(inv), next = inv.schedule.find(x => !x.paidAt), link = inv.payLink || S.settings.payments.link, pm = typeof ME === 'object' && ME && ME.config ? Object.assign({}, S.settings.payments, ME.config) : S.settings.payments, stripe = !!pm.stripe, online = (pm.stripe ? 1 : 0) + (pm.paypal ? 1 : 0) + (pm.square ? 1 : 0), test = !online && pm.test !== false, ap = p.autopay || {}, left = inv.schedule.filter(x => !x.paidAt).length, wise = next && !(stripe && inv.autopayMust && !ap.on && inv.schedule.filter(x => !x.paidAt).length > 1) ? wiseUrl(S.settings.payments.wise, next.amount, S.settings.currency, inv.number) : '', bank = String(S.settings.payments.bank || '').trim(), must = stripe && inv.autopayMust && left > 1 && !ap.on && !S.settings.payerView;
   return `<div class="${inFlow ? '' : 'doc'}">${inFlow ? '' : `<div class="row between top"><div><h1>Invoice ${esc(inv.number)}</h1><p class="muted">${esc(S.settings.studio.name)} · ${esc(inv.title)}</p></div>${statusPill(invStatus(inv))}</div>`}
 ${next ? `<div class="card" style="margin-top:14px;background:var(--surface-2)"><div class="row between"><div><b>${esc(next.label)}</b><div class="small muted">Due ${esc(fmtD(next.due))}</div></div><b class="num" style="font-size:20px">${money(next.amount)}</b></div>
-      ${stripe && ap.on ? `<div class="note" style="margin-top:10px"><b>Automatic payments are on.</b> Your saved ${esc(ap.card || 'card')} is charged on each due date. <button class="btn sm" data-act="portal.autopayOff">Turn off</button></div>` : ''}
-      ${stripe && !ap.on && left > 1 ? `<label class="check" style="margin-top:10px"><input type="checkbox" id="ap-consent"><span>Save this card and charge my remaining ${left - 1} payment${left > 2 ? 's' : ''} automatically on the due dates shown above. I can turn this off any time from this page.</span></label>` : ''}
-      <div class="row" style="margin-top:10px">${stripe ? `<button class="btn primary" data-act="portal.stripe" data-provider="stripe" data-inv="${inv.id}" data-part="${next.id}">Pay ${money(next.amount)} by card</button>` : ''}${pm.paypal ? `<button class="btn ${stripe ? '' : 'primary'}" data-act="portal.stripe" data-provider="paypal" data-inv="${inv.id}" data-part="${next.id}">Pay with PayPal</button>` : ''}${pm.square ? `<button class="btn ${online > 1 || stripe || pm.paypal ? '' : 'primary'}" data-act="portal.stripe" data-provider="square" data-inv="${inv.id}" data-part="${next.id}">Pay with Square</button>` : ''}${/^https:\/\//.test(link) ? `<a class="btn ${online ? '' : 'primary'}" href="${esc(link)}" target="_blank" rel="noopener">Pay ${money(next.amount)} ${online ? 'another way' : 'securely'}</a>` : ''}${wise ? `<a class="btn ${online || /^https:\/\//.test(link) ? '' : 'primary'}" id="pay-by-wise" href="${esc(wise)}" target="_blank" rel="noopener">Pay with Wise</a>` : ''}${test ? `<button class="btn ${/^https:\/\//.test(link) || wise ? '' : 'primary'}" data-act="portal.pay" data-inv="${inv.id}" data-part="${next.id}">Pay ${money(next.amount)} by card (test mode)</button>` : ''}</div>
-      ${bank ? `<details class="pay-bank" style="margin-top:12px" ${online || wise || /^https:\/\//.test(link) ? '' : 'open'}><summary><b>Pay by bank transfer</b></summary><p style="white-space:pre-line;margin-top:8px">${esc(bank)}</p><p class="small muted" style="margin-top:6px">Use ${esc(inv.number)} as the reference.</p></details>` : ''}
-      ${wise || bank ? (next.said ? `<div class="note" id="pay-said" style="margin-top:12px">You told us on ${esc(fmtD(ymd(new Date(next.said.at))))} that this is on its way. It shows as paid here once it arrives.</div>` : `<div class="row" style="margin-top:12px"><button class="btn sm" data-act="portal.said" data-inv="${inv.id}" data-part="${next.id}" id="pay-sent">I have sent it</button><span class="small muted">Press this after you pay ${[wise && 'with Wise', bank && 'by bank transfer'].filter(Boolean).join(' or ')}.</span></div>`) : ''}
-      <p class="small muted" style="margin-top:8px">${online ? 'Payments are processed securely by the payment company. Your card details never touch this site.' : test && !wise && !bank ? 'Test mode records the payment without collecting card details or moving money.' : !/^https:\/\//.test(link) && !wise && !bank ? 'Online payment is not set up yet. Contact the studio for how to pay.' : ''}${!online && /^https:\/\//.test(link) ? ' The secure link opens the studio\'s own payment page; the studio marks the invoice paid once it lands.' : ''}</p>${stripe && pm.later ? '<p class="small muted" style="margin-top:4px">Want to spread it out? Checkout offers pay-over-time options such as Affirm or Klarna when your payment qualifies.</p>' : ''}</div>` : `<div class="note" style="margin-top:14px;border-color:var(--good);color:var(--good)"><b>Paid in full.</b> Thank you!</div>`}
+      ${stripe && ap.on ? `<div class="note" style="margin-top:10px"><b>Automatic payments are on.</b> Your saved ${esc(ap.card || 'card')} is charged on each due date. ${inv.autopayMust ? '' : '<button class="btn sm" data-act="portal.autopayOff">Turn off</button>'}</div>` : ''}
+      ${stripe && !ap.on && left === 1 && (inv.monthly || inv.recurFrom) ? `<label class="check" style="margin-top:10px"><input type="checkbox" id="ap-consent"><span>Save this card and charge ${inv.monthly ? 'the ' + money(inv.monthly) + ' monthly payment' : 'each monthly payment'} automatically when it is due. I can turn this off any time from this page.</span></label>` : ''}${must ? `<label class="check" style="margin-top:10px"><input type="checkbox" id="ap-consent" data-must="1"><span><b>Save this card and charge my remaining ${left - 1} payment${left > 2 ? 's' : ''} automatically</b> on the due dates shown below. This is how this booking is paid. To change the card later, contact ${esc(S.settings.studio.name)}.</span></label>` : stripe && !ap.on && left > 1 ? `<label class="check" style="margin-top:10px"><input type="checkbox" id="ap-consent"><span>Save this card and charge my remaining ${left - 1} payment${left > 2 ? 's' : ''} automatically on the due dates shown above. I can turn this off any time from this page.</span></label>` : ''}
+      ${tipAdd(p, inv, next)}
+      <div class="row" style="margin-top:10px">${stripe ? `<button class="btn primary" data-act="portal.stripe" data-provider="stripe" data-inv="${inv.id}" data-part="${next.id}">Pay ${money(next.amount + (ap.on ? 0 : tipAddOn(next)))} by card</button>` : ''}${pm.paypal && !must ? `<button class="btn ${stripe ? '' : 'primary'}" data-act="portal.stripe" data-provider="paypal" data-inv="${inv.id}" data-part="${next.id}">Pay with PayPal</button>` : ''}${pm.square && !must ? `<button class="btn ${online > 1 || stripe || pm.paypal ? '' : 'primary'}" data-act="portal.stripe" data-provider="square" data-inv="${inv.id}" data-part="${next.id}">Pay with Square</button>` : ''}${/^https:\/\//.test(link) && !must ? `<a class="btn ${online ? '' : 'primary'}" href="${esc(link)}" target="_blank" rel="noopener">Pay ${money(next.amount)} ${online ? 'another way' : 'securely'}</a>` : ''}${wise ? `<a class="btn ${online || /^https:\/\//.test(link) ? '' : 'primary'}" id="pay-by-wise" href="${esc(wise)}" target="_blank" rel="noopener">Pay with Wise</a>` : ''}${test ? `<button class="btn ${/^https:\/\//.test(link) || wise ? '' : 'primary'}" data-act="portal.pay" data-inv="${inv.id}" data-part="${next.id}">Pay ${money(next.amount)} by card (test mode)</button>` : ''}</div>
+      ${bank && !must ? `<details class="pay-bank" style="margin-top:12px" ${online || wise || /^https:\/\//.test(link) ? '' : 'open'}><summary><b>Pay by bank transfer</b></summary><p style="white-space:pre-line;margin-top:8px">${esc(bank)}</p><p class="small muted" style="margin-top:6px">Use ${esc(inv.number)} as the reference.</p></details>` : ''}
+      ${(wise || bank) && !must ? (next.said ? `<div class="note" id="pay-said" style="margin-top:12px">You told us on ${esc(fmtD(ymd(new Date(next.said.at))))} that this is on its way. It shows as paid here once it arrives.</div>` : `<div class="row" style="margin-top:12px"><button class="btn sm" data-act="portal.said" data-inv="${inv.id}" data-part="${next.id}" id="pay-sent">I have sent it</button><span class="small muted">Press this after you pay ${[wise && 'with Wise', bank && 'by bank transfer'].filter(Boolean).join(' or ')}.</span></div>`) : ''}
+      <p class="small muted" style="margin-top:8px">${online ? 'Payments are processed securely by the payment company. Your card details never touch this site.' : test && !wise && !bank ? 'Test mode records the payment without collecting card details or moving money.' : !/^https:\/\//.test(link) && !wise && !bank ? 'Online payment is not set up yet. Contact the studio for how to pay.' : ''}${!online && /^https:\/\//.test(link) ? ' The secure link opens the studio\'s own payment page; the studio marks the invoice paid once it lands.' : ''}</p>${stripe && pm.later ? '<p class="small muted" style="margin-top:4px">Want to spread it out? Checkout offers pay-over-time options such as Affirm or Klarna when your payment qualifies.</p>' : ''}</div>` : `<div class="note" style="margin-top:14px;border-color:var(--good);color:var(--good)"><b>Paid in full.</b> Thank you!</div>${tipBlock(p)}`}
     <h4 style="margin:18px 0 0">What this covers</h4>
-    <div class="tblwrap" style="margin-top:12px"><table class="tbl"><tbody>${inv.items.map(it => `<tr><td>${esc(it.desc)}${it.qty !== 1 ? ` <span class="muted">× ${it.qty}</span>` : ''}</td><td class="num">${money(it.qty * it.price)}</td></tr>`).join('')}${t.disc ? `<tr><td>Discount</td><td class="num">−${money(t.disc)}</td></tr>` : ''}${t.tax ? `<tr><td>Tax</td><td class="num">${money(t.tax)}</td></tr>` : ''}<tr><td><b>Total</b></td><td class="num"><b>${money(t.total)}</b></td></tr></tbody></table></div>
-    <h4 style="margin:14px 0 4px">Payment schedule</h4><div class="list">${inv.schedule.map(x => `<div class="item"><div class="grow"><b>${esc(x.label)}</b><div class="small muted">${x.paidAt ? 'Paid' + (payDated(inv, x) ? ' ' + fmtD(ymd(new Date(x.paidAt))) : '') + ' · ' + esc(x.method) : 'Due ' + fmtD(x.due)}</div></div><span class="num">${money(x.amount)}</span>${x.paidAt ? pill('Paid', 'good') : ''}</div>`).join('')}</div>
+    <div class="tblwrap" style="margin-top:12px"><table class="tbl"><tbody>${inv.items.map(it => `<tr><td>${esc(it.desc)}${it.qty !== 1 ? ` <span class="muted">× ${it.qty}</span>` : ''}${incList(it)}</td><td class="num">${money(it.qty * it.price)}</td></tr>`).join('')}${t.disc ? `<tr><td>Discount</td><td class="num">−${money(t.disc)}</td></tr>` : ''}${t.tax ? `<tr><td>Tax</td><td class="num">${money(t.tax)}</td></tr>` : ''}<tr><td><b>Total</b></td><td class="num"><b>${money(t.total)}</b></td></tr></tbody></table></div>
+    <h4 style="margin:14px 0 4px">Payment schedule</h4>${inv.monthly ? `<p class="small muted" id="inv-monthly">Then ${money(inv.monthly)} every month, month to month.</p>` : ''}<div class="list">${inv.schedule.map(x => `<div class="item"><div class="grow"><b>${esc(x.label)}</b><div class="small muted">${x.paidAt ? 'Paid' + (payDated(inv, x) ? ' ' + fmtD(ymd(new Date(x.paidAt))) : '') + ' · ' + esc(x.method) : 'Due ' + fmtD(x.due)}</div></div><span class="num">${money(x.amount)}</span>${x.paidAt ? pill('Paid', 'good') : ''}</div>`).join('')}</div>
     ${inv.notes ? `<p class="small muted" style="margin-top:8px">${esc(inv.notes)}</p>` : ''}
 </div>`;
 }
 ACT['portal.said'] = d => { const inv = S.invoices.find(x => x.id === d.inv); if (inv) saidPaid(inv, d.part); toast('Thank you. We will confirm once it arrives.'); commit(); };
 ACT['portal.stripe'] = () => toast('Online checkout opens for the client from their own portal link.');
-ACT['portal.toSign'] = () => { const f = document.getElementById('sign-form'); if (f) { f.scrollIntoView({ behavior: 'smooth', block: 'start' }); const n = document.getElementById('sig-name'); if (n) setTimeout(() => n.focus({ preventScroll: true }), 500); } };
+ACT['portal.toSign'] = () => { const fc = document.getElementById('sign-form'), cc = fc && S.contracts.find(x => x.id === fc.elements.id.value); if (cc && spotGo(cc)) return; const f = document.getElementById('sign-form'); if (f) { f.scrollIntoView({ behavior: 'smooth', block: 'start' }); const n = document.getElementById('sig-name'); if (n) setTimeout(() => n.focus({ preventScroll: true }), 500); } };
 ACT['portal.autopayOff'] = () => { const p = proj(V.portalProject); if (p) { p.autopay = Object.assign({}, p.autopay, { on: false }); log(p, 'payment', 'Autopay turned off'); } toast('Automatic payments are off'); commit(); };
 ACT['portal.pay'] = d => { const inv = S.invoices.find(x => x.id === d.inv); payPart(inv, d.part, { method: 'Card (test mode)' }); toast('Test payment recorded'); commit(); };
 
@@ -314,7 +375,7 @@ const TUTORIALS = [
   ['phone', 'Put Elevate on your phone and turn on notifications', ['On your phone, open your Elevate address in Safari (iPhone) or Chrome (Android) and sign in.', 'iPhone: tap Share, then Add to Home Screen. Android: tap the menu, then Install app.', 'Open Elevate from the new icon on your home screen.', 'Go to Setup, Settings, Email and notifications, and turn notifications on.', 'Your phone now buzzes for a new lead, a payment and a signed contract.']],
   ['import', 'Bring your clients over from another CRM', ['On Home, press "Bring your clients over from your old CRM".', 'Upload the export file from HoneyBook, Dubsado or a spreadsheet.', 'Check the columns match, then import.', 'Or connect Claude or ChatGPT under Setup, Integrations and ask it to move everything for you.']],
   ['lead', 'Add a lead and move it through your pipeline', ['Press New at the top and pick New lead. Your form can add leads for you too.', 'Press the eye on a card for a quick look without leaving the board.', 'Drag the card to the next stage as things move along. Undo shows for a few seconds.', 'Open a lead to see everything about them, and press Next to work through your list.', 'Workflows send the follow-up emails for you when a stage changes.']],
-  ['book', 'Send a proposal, a contract and an invoice', ['Open the client and press Create proposal. Or press New at the top, then New proposal.', 'Pick the packages to offer, the contract and the payment plan.', 'Press Save and send. Your client gets one link.', 'They choose, sign and pay on that page. The client moves to booked by itself.']],
+  ['book', 'Send a proposal, a contract and an invoice', ['Open the client and press Create proposal. Or press New at the top, then New proposal.', 'Pick the packages to offer, the contract and the payment plan.', 'Say if they still choose, or if it is final. If it is final, check the invoice next and change any line.', 'Send it. Your client gets one link, and signs and pays on that page. They move to booked by itself.']],
   ['paid', 'Get paid', ['Go to Setup, Settings, Payments.', 'Connect Stripe, PayPal or Square with the keys from that account. You paste them in yourself.', 'Send an invoice or a proposal. Clients pay by card on their own page.', 'Payments show on the invoice and in Money right away.']],
   ['email', 'Connect your email', ['Go to Setup, Settings, Email and notifications.', 'Gmail: turn on 2-Step Verification in Google, make an app password, and paste it in.', 'Emails now send from your own address, and replies show on each client.']],
   ['forms', 'Build a form and put it on your website', ['Go to Tools, Forms and open a form.', 'Add questions on the left. Click any text in the preview to change it.', 'Press Share to copy the link, or the code to paste into your website.', 'Each answer becomes a lead in your pipeline.']],
@@ -348,6 +409,130 @@ ACT['welcome.done'] = () => { const v = document.getElementById('wl-video'); if 
 ACT['help.tour'] = () => welcomeTour(false);
 /* What changed: after an update, one small note with a button. Newest first; a few plain lines each. */
 const WHATS_NEW = [
+  ['3.4.0', [
+    ['Final proposals', 'When everything is agreed, make a proposal that is final. The invoice is made right away and you can change any line of it. Your client goes page by page: welcome, invoice, agreement, payment, thank you.'],
+    ['Edit planner', 'What to work on now, what is late, and the day every job will be finished. It fills your working hours by itself. Galleries, then Edit planner.'],
+    ['Sign inside a contract', 'Put a place to sign next to any section. Each person signs only their own, and nobody can finish without it.'],
+    ['Attach extra documents', 'Send a model release or an NDA with the contract. Everyone signs all of theirs in one visit, before the payment.'],
+    ['Buttons in emails', 'Add a button to any email or template, in your own color.'],
+    ['Outlook email is fixed', 'Emails through Outlook were not going out. They do now. If any email ever fails, Home tells you and you can send it again with one press.'],
+    ['Google Calendar is fixed', 'New bookings reach Google again, and you can choose which calendars count as busy.'],
+    ['Many smaller fixes', 'Sales tax shows before they sign, late payment dates are spread out, answers with commas are kept, lead sources are right, and your own words show on client pages.'],
+    ['Open the Claude app', 'If you use the Claude app on your computer, requests can open there and not in the browser. Turn it on where you ask Claude for something.']
+  ]],
+  ['3.2.0', [
+    ['Team files', 'Footage, RAW photos and project files for you, your second shooters and your editors, with notes on each file. No limit on size. Uploads carry on if the connection drops. Team, then Team files.'],
+    ['Review edits with your editor', 'Your editor uploads version 1, you leave notes at exact moments, and they upload version 2. Compare two versions side by side, ask for changes or approve. The notes stay when the video is deleted.'],
+    ['Message the team about a job', 'Email or text everyone on a project. Each person gets their own page with the day on it, and answers yes or no. Open a project, then Team.'],
+    ['See what storage costs', 'Team files and Galleries show how much space you use and about what Cloudflare charges for it each month.'],
+    ['Sales room', 'Sell wall art and albums in person: choose photos together, see them on a wall at true size, compare collections and make the invoice. Galleries, then Sales room.'],
+    ['A new money chart and a yearly goal', 'Paid, overdue and upcoming by month, for one business or all of them. Set a goal for the year on Home.'],
+    ['Did my email arrive?', 'Sent emails show Sent, then Delivered. If one comes back, you get a task.'],
+    ['Email signature', 'Center it, make the photo a circle, and pick any size.'],
+    ['Fixes', 'Date boxes fit on iPhones. A task on Home opens its project. Reading or answering an email under Messages clears its badge.']
+  ]],
+  ['3.1.0', [
+    ['All your booked projects in one table', 'Event date, editing stage, delivery deadline, deliverables, second shooters and their rates, at a glance. Press any detail to change it. Pipeline, then Projects.'],
+    ['Choose your own columns', 'Add, remove and reorder them, or make your own: text, a date, a number, a list or yes and no. Save a view with its filters and columns.'],
+    ['Editing stages and delivery deadlines', 'Use your own stages. Set a deadline rule once, like 12 weeks after the event, and it fills in for every project.'],
+    ['See your year', 'Events and deadlines month by month, so busy stretches show early.'],
+    ['Table, board or pipeline', 'Drag projects between editing stages on the board. Pipeline cards can show the same details: open Pipeline, then What cards show.']
+  ]],
+  ['3.0.1', [
+    ['The Editing board opens again', 'It stopped opening after the last update when a project had something to deliver.']
+  ]],
+  ['3.0.0', [
+    ['A library of your calls', 'Record a call from your browser, upload one, or bring them all over from Grain. Each one goes on the right client, with what was said beside the video. Pipeline, then Calls.'],
+    ['Transcripts and notes', 'Cloudflare turns the call into text on your own account, about 3 hours a day free, and writes the key points and next steps. The owner turns it on once, from the Calls page.'],
+    ['Search and share calls', 'Search everything that was ever said. Share one call with a link you can turn off.'],
+    ['Real notes on a client', 'Give each one a title, use headings and lists, and paste a whole call transcript. Open a client, then Notes and calls.'],
+    ['Read a client with no signal', 'Save their notes, timeline, shot list and phone numbers on your phone before the day.'],
+    ['Open files here', 'PDFs, Word and Excel files, photos and videos open without downloading them.'],
+    ['Your project names on the pipeline', 'Cards show the project, with the contact under it. Rename one from its More button. Choose how new ones are named in Settings, Studio.'],
+    ['A calendar on date questions', 'Turn it on in a form: open a date question and tick "Open a calendar when they click a date box".']
+  ]],
+  ['2.99.3', [
+    ['Bring in your contract as a PDF', 'From SignWell, DocuSign, HoneyBook or anywhere else. Its headings, lists, blanks and signature lines come with it, and a signed copy works too. Templates, then Contracts.'],
+    ['Send a contract in one window', 'Pick the contract and the offer, fill in what is yours, and the email is ready. From a lead, from Documents, or from + New.'],
+    ['Each offer can have its own contract', 'Choose the offer and the right contract comes with it, in proposals too.'],
+    ['A price now, then an amount every month', 'Set both on an offer. The monthly invoices go out by themselves after the client signs, and they can pay by saved card.'],
+    ['Reminders until it is signed', 'A ready-made workflow that stops the moment they sign. It starts switched off.'],
+    ['Find anyone when you make something new', 'The window that asks who it is for now searches everyone, by name or email.']
+  ]],
+  ['2.99.2', [
+    ['Your edited starters are safe', 'Delete starter workflows no longer lists a workflow or an email you have changed, and new starter wording no longer replaces an email you edited.'],
+    ['More stages when you import', 'An import can add stages to every pipeline, up to 150 in all. It used to stop at 40.'],
+    ['A new offer starts with your last one', 'For businesses that are not weddings, a new proposal ticks what you offered last time. It used to tick every offer you have.'],
+    ['Easier to read workflows', 'An If / else box shortens long questions instead of filling the screen with them.']
+  ]],
+  ['2.99.1', [
+    ['No more mixed files after an update', 'A screen could say "hit a problem" for a few minutes after an update. Elevate now always loads the newest files, and repairs itself if one is out of date.'],
+    ['Start a workflow from a lead form', 'Pick any of your lead forms under "Starts when a form is submitted". It starts once the whole form is sent.'],
+    ['Sequences stop when the lead moves on', '"Stop if they move to another stage" now works for every kind of workflow, so someone who books a call stops getting emails about booking one.'],
+    ['Your colors on client pages', 'Dark or bold brand colors now read clearly on the client portal, proposals, contracts and invoices.'],
+    ['Removing a team member keeps their leads', 'Elevate asks who takes them. If the person has their own login, the leads stay with it.'],
+    ['Onboarding dates without an event date', 'For a business that is not weddings, the to-do dates count from the day the client joins.'],
+    ['Client portal', 'The form a client first came in through no longer shows among their documents.']
+  ]],
+  ['2.99.0', [
+    ['Preview everything', '"Preview as client" now works for the client portal, proposals, contracts, invoices, questionnaires, pricing guides, emails and the booking page. Look as a made-up client or a real one, on a computer or a phone. You can choose, sign, pay and book to the end. Nothing is saved, sent or charged.'],
+    ['Texts show by themselves', 'A new text appears in the conversation within a few seconds, also while you are typing. Messages shows how many are waiting, and you see a note wherever you are in Elevate.'],
+    ['Set up text replies in one press', 'Integrations says so when replies from Twilio are not set up yet, and a button sets them up.'],
+    ['Answer texts with AI', 'Off until you turn it on: Messages, Texts. It answers from that one client\'s own details and your saved answers. It writes an answer and waits for your OK, or sends by itself. Date changes, discounts, refunds, contracts, complaints and anything it does not know come to you. It needs your own Claude or ChatGPT key.'],
+    ['Partner\'s phone', 'Save the partner\'s number on a contact, so their texts land in the same conversation.'],
+    ['For connected assistants', 'New tools: find a client by phone, get a client\'s facts, send a text or leave a draft, and log a text. Webhooks also send "text.received".']
+  ]],
+  ['2.98.0', [
+    ['Proposals wait for the signature', 'A proposal now counts as accepted, and its invoice goes out, only when everyone has signed the agreement. Choosing a package no longer sends a payment email.'],
+    ['Both partners sign', 'Both sign by default. Change it on a contract template, a proposal or one contract.'],
+    ['Signature lines in the text', 'Put a line with the name, signature and date anywhere in a contract, for each person or for everyone.'],
+    ['Your own blanks', 'Add a blank such as Travel fee, say who fills it in, and use it in many places. It is typed once. A required blank must be filled before a contract is sent or signed.'],
+    ['More that fills in by itself', 'The amount, percent and due date of every payment, the partner\'s email, and dates such as 15 days before the event.'],
+    ['Third-party addendum', 'Attach one to a contract or proposal for someone who signs only one part, such as a parent who pays. They get their own link.'],
+    ['Fonts, sizes, colors and alignment', 'In contracts, emails and your signature. Contracts are written on a white page, also in dark mode.'],
+    ['Choose inside a pricing guide', 'People pick a collection, add-ons and a payment plan and send it to you. You get a draft proposal to read first. Guides can have more than one page.'],
+    ['Preview as client', 'Try a design, proposal or contract from start to finish, on a computer or a phone, with test payments. Nothing is saved or sent.'],
+    ['Prices on form answers', 'Give answers a price, show a running total, and turn the answers into a draft proposal with one press.'],
+    ['Payment plans', 'A plan can cost more or less, clients can choose between plans, and a payment can be due halfway to the event or months before it.'],
+    ['Packages', 'Write your own bullets, one per line. In Designs, choose the card, button and highlight colors.'],
+    ['Home', 'Drag panels and the numbers at the top to swap them. The buttons no longer cover the titles.'],
+    ['Calendar and booking', 'A Block time button, four looks for your booking page, and a choice of which Google calendars count as busy.'],
+    ['Email', 'A photo beside your signature, and any saved email for a proposal, contract, invoice or questionnaire.'],
+    ['Fixed', 'The booking page follows each session type\'s own hours and notice. See-through pictures keep their background. Photos added by web address show. A blank first line stays. The Outlook button gives the steps that work. The notification test says what went wrong.']]],
+  ['2.97.0', [
+    ['Twenty more website templates', 'Open Website, then Templates. They are sorted into Photo, Video, and Photo + video, 25 in all. Each one has every page built, its own look and its own wording.'],
+    ['Templates open more exactly', 'When you pick a template, every piece now lands where it was in the picture, with its full color.']
+  ]],
+  ['2.96.0', [
+    ['Make a carousel or a reel in one press', 'Social, Make a post. Pick a gallery and Elevate chooses the photos, designs three finished posts and lets you pick. Schedule one as it is, or change anything.'],
+    ['Reels from photos or films', 'Elevate finds the shots in your film, cuts them to the beat of your song and saves a vertical video.'],
+    ['22 templates, and your own', 'Colors can come from your photos. Move the words, swap photos, change the layout, then save it as your own template for next time.'],
+    ['Clips, several galleries, and both ways', 'Put a clip inside a carousel, mix photos from several galleries, or turn a carousel into a reel and back.'],
+    ['Your own AI can choose, if you want', 'Connect it, switch it on, and type what you are after. It is optional and off until the owner turns it on.'],
+  ]],
+  ['2.95.0', [
+    ['Your calendar shows what is on it', 'Events from Google, Apple or Outlook now show by name on the Calendar page, not just as Busy. Press one for the time and place. Only the account owner sees the names. Clients never do.'],
+    ['Drop finished posts on the social calendar', 'Drag files from your computer onto a day, or press Upload. Several files can be one post or separate posts spread over your posting times.'],
+    ['Designs are never cropped without asking', 'A finished design you upload is shown whole. Choose a shape if you want it cropped.'],
+  ]],
+  ['2.94.0', [
+    'Social calendar, under Tools: plan posts with photos and films from your galleries. Instagram and Facebook post by themselves. TikTok and others send you a reminder with everything ready to share',
+    'Instagram messages without ManyChat: read and answer DMs here for free. Open Setup, Integrations, Instagram messages']],
+  ['2.93.0', [
+    'A new form builder. Your questions are on the left, the form is in the middle and the settings are on the right. New forms ask one question at a time. Your existing forms look the same as before',
+    'Designs, under Tools: drag-and-drop proposals, contracts, pricing guides and brochures, with 15 templates to start from',
+    'Blog posts from a gallery: open a gallery, press Make a blog post, choose the photos and films, and paste one line of code into your website',
+    'Tips any time you choose: at booking, with any payment, before, on or after the event. Or show one sentence with your Venmo or Cash App. A tip is never added to automatic payments',
+    'Forms can show questions in 2 or 3 columns, so a form is shorter. Phones still show one',
+    'Clearer steps for the Stripe key and for connecting apps',
+    'A choice question with its own look now shows that look on the live form too']],
+  ['2.91.0', [
+    'Gallery designs: 36 new templates, in three lists. Photo and video, Photo only, Video only',
+    'Galleries with photos and films now give each its own place. Films play in a proper player, and on a computer the cover can play the film quietly',
+    'Save as my template: keep any design you make, and make one your go-to so every new gallery starts with it',
+    'Match my website: when a website\'s host will not let Elevate read it, add a screenshot and the colors come from that',
+    'Card payments: the Stripe steps now match what Stripe shows today',
+    'Ad spend: simpler steps for connecting your Meta ad account. It only reads']],
   ['2.90.0', [
     'Importing from HoneyBook is fixed: everyone on the same project comes in as one booking, not one booking per email',
     'Old payments and inquiries never get today\'s date. If the file has no date, Elevate says so and keeps them out of your months. Import "Payments completed" and the dates fill in',

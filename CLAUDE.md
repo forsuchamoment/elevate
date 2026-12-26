@@ -144,7 +144,13 @@ that way.
 | Workflow starts on a tag, a lost lead, days with no reply, a date coming up | `TRIGGERS`, `trigger`, `timeTriggers` in `public/js/engine.js`; the settings are in `wfcSide` in `public/js/views-c.js` |
 | Board cards (quick look, the dot, initials), undo on a move, Previous and Next on a lead | `leadCard`, `card.peek`, `V.walk` in `public/js/views-a.js` |
 | How Status knows the way updates arrive (one-click copy or folder) and the "Turn on automatic updates" button | `buildInfo` in `scripts/build.mjs` (runs when Cloudflare builds; keeps only the owner and repository names), `GIT` in `src/worker.js`, `updatesBlock` in `public/js/status.js`, the last step of `startSteps` in `public/js/views-a.js`. The job itself is `.github/workflows/update-elevate.yml`; `scripts/update-elevate.yml` is the same text, kept where Cloudflare's import can copy it |
+| Questions in 1 to 3 columns on a form | `cfCols`, `cfSpan`, `cfRowEnds` and the `.cf-q*`/`.cf-w*` styles in `public/js/forms.js` (drawing), `fbColsRow` and `fbWidthRow` in `public/js/formbuilder.js`. Saved as `style.qCols` on the form and `width` (`one`, `two`, `full`) on a question. Any new field setting must also be listed in `publicFormView` in `src/ctx-extra.js`, or the live form never gets it |
 | How answer choices look on a form (plain, a rounded box around each, or buttons; 1 to 3 across) | `cfOptLook` and the `.cf-o-*` styles in `public/js/forms.js` (drawing), `fbOptBody` and `fbOptOne` in `public/js/formbuilder.js` (the settings). Saved as `style.optStyle`, `optCols`, `optDot` on the form and `optStyle`, `optCols` on one question |
+| Designed proposals, contracts, pricing guides and brochures | `public/js/docdesign.js` (templates `DDT`, the Designs page, sharing) on top of the website builder; `src/docs.js` (packages and the agreement on the page), `docStylesFor`, `docPageFor`, `docPublic` in `src/ctx-extra.js`, `ddFrame` and `ddReady` in `public/js/portal.js`. The agreement a client signs is always the contract's own words (`bodyFinal`), never the design. Clients see `live`, not `site`, and never a sample photo |
+| Blog posts from a gallery | `src/blog.js` (what a website gets, `/blog/TOKEN.js`), `public/js/blog.js` (the screen). A post can open only the files picked for it, never a locked film or a photo's original |
+| Tips | `tipCfg`, `tipNow` in `public/js/engine.js` (when), `tipBlock`, `tipAdd` in `public/js/portal.js`, `tipable`, `tipPaid` in `src/ctx-extra.js`, the checkout and `settleSession` in `src/worker.js`. A tip is its own line at checkout and its own record. Automatic payments never include one: keep it that way |
+| Social calendar | `src/social.js` (the posts, the every-minute sending, the address apps fetch files from), `public/js/social.js` (the calendar and the post window). See "Social calendar" below |
+| Instagram messages through Composio | `dmPull`, `/api/dm/check`, `/api/connect/igdm` in `src/worker.js`, `dmSync` in `src/ctx-extra.js`, `dmCheck` and `igRow` in `public/js/extra.js` |
 | Tutorials (written steps and videos) | `TUTORIALS` in `public/js/portal.js`; the videos are `public/help/<id>.mp4`, sent by `/help-video/:id` in `src/worker.js` |
 | The "What changed" note after an update | `WHATS_NEW` in `public/js/portal.js`. Add a short entry for each release |
 | A studio's own uploaded fonts | `myFonts`, `myFontsOn` in `public/js/core.js` (the list, and loading them); `czFonts` in `public/js/customize.js` (the Brand tab); `fontUpload` in `public/js/hosted.js`; `FONT_TYPES` and "photos used in proposal pages" in `src/worker.js` (keeping and sending the file); `ownFonts` in `src/site.js` (the website) |
@@ -152,6 +158,14 @@ that way.
 | Lead owners and who a task is for | `peopleAll` and the helpers under it in `public/js/ui.js` (who the people are), `leadOwnerNext`, `setOwner`, `personGone` in `public/js/engine.js`, the "Lead owners" card in `public/js/views-c.js`, `alertsTo` in `src/worker.js` (a reminder goes to that person) |
 | Starter content: stages, packages, email and contract templates | `public/js/seed.js` (new studios only) |
 | Server routes, payments, email sending, the every-minute job | `src/worker.js` |
+| Projects table and board, editing stages, delivery deadlines | `public/js/projects.js` |
+| Money in chart, the yearly goal | `public/js/money.js`, `moneyLines` in `public/js/engine.js` |
+| A project's Team tab, messages to the team, the Team files page, the storage bar | `public/js/team.js` |
+| The file browser and uploader for team files | `public/js/teamfiles.js` (screens), `src/teamfiles.js` (server) |
+| What a team member sees | `public/js/crew.js` (with a login), `public/js/job.js` (by link), `public/js/jobface.js` (one job) |
+| Sales room (in person sales) | `public/js/ips.js` |
+| Notes on a project, opening files, the offline copy | `public/js/notes.js`, `src/notes.js`, `public/sw.js` |
+| Calls: the library, recording, transcripts, sharing, Grain and Google Meet | `public/js/calls.js`, `public/js/call-page.js`, `public/js/rec-worklet.js`, `src/calls.js` |
 | Gmail: sending (SMTP) and reading replies (IMAP) | `src/mail.js` |
 | Notifications on a phone or computer | `public/js/push.js` (the button and this device), `public/sw.js` (shows the notification), "notifications on a phone or computer" in `src/worker.js` (sending), `ownerAlerts` in `src/ctx-extra.js` (which events) |
 | What the server lets a client see or do | `src/ctx-extra.js` |
@@ -438,7 +452,7 @@ and films, marks favorites and downloads them. Server: `src/gallery.js`. Studio 
 - Galleries are on for everyone. Without R2, `smallStore` in `src/gallery.js` keeps one 2048 px copy and a thumbnail of each photo in
   the studio's own database (`gallery_blobs`, 200 MB at most, because a free database holds 500 MB and the CRM needs room too).
 - For films, originals and more room, the owner adds R2 (bound as `GALLERY`): Cloudflare wants a card on file, the first 10 GB a month
-  is free, then about 1.5 cents per GB a month. In a folder: `npm run galleries`, then check and deploy. New files then go to R2, and
+  is free, then about 1.9 cents per GB a month. In a folder: `npm run galleries`, then check and deploy. New files then go to R2, and
   photos already in the database keep working (`bothStores`). `carry-over.mjs` keeps the setting on update.
 - Designs live in `settings.galDesigns` as `{ id, name, site, live, only }`. `site` is the working copy, `live` is what clients see and
   only "Save for clients" changes it. A gallery points at one with `design.page`; with none, or a deleted one, it shows the simple page.
@@ -584,8 +598,14 @@ The owner's Claude works on the site through the `/mcp` connection: the `site_*`
 
 ### Website templates
 
-`TPL` in `src/site.js` holds the five designed sites: Atelier, Reel, Sunday, Summit and After party. Each has its own look
-(`data-t`), styled in `public/css/site5.css`, with its own type, color and layout for every section; a section's layout is its
+There are 25 fully built sites, in three groups the owner picks between (`kind`: photo, video or both). Five are in `TPL` in
+`src/site.js` (Atelier, Reel, Sunday, Summit, After party; styled in `public/css/site5.css`). Twenty are in
+`src/site-templates.js`, styled in `public/css/site6.css`: the first part of that file is layouts any of the twenty can use, the
+second is one block per look. To add one: a `T(...)` entry there, its fonts in `FONTS6` (`src/site.js`), its look block in
+`site6.css`, and its row in `SITE_LOOKS` (`public/js/extra.js`) and `SITE_LOOK_IDS` (`src/ctx-extra.js`). A template is taken
+apart into canvas pieces when it is picked (`cvUnlock`), so a look may only use what that can copy: boxes, borders, plain
+gradients, one corner size, shadows, turned prints. No blend modes, outlines, text shadows or filters. Each look has its own style
+(`data-t`), with its own type, color and layout for every section; a section's layout is its
 `v`, which becomes a `v-<name>` class on the section. In `B(id, kind, v, samples, wording)` the fourth part is sample content
 (photos from `public/site-demo/`, film clips, couples' names, reviews, numbers, press names) and the fifth is wording that is
 copied into the owner's draft when they take the template (headlines, section headings, steps). Sample content is filled in
@@ -772,6 +792,47 @@ the sections, a note from the studio, helpful links, and colors, fonts and shape
 `settings.studio.portal` (`publicSettings` in `src/ctx-extra.js`). Every word is escaped when drawn, a photo must be https or the studio's
 own upload (`ppUrl`), and a link must be https. A section with nothing in it is left out. "Your next steps" cannot be hidden.
 
+## Social calendar
+
+- Posts are in the table `social_posts`. The every-minute job (`tick`) asks one small question and works only when a post is due. Each step is
+  written down before the next, so a stopped run carries on. **Never make a publish step repeat by itself after no answer came back**: that is
+  how a post goes out twice. The post is marked "did not post" and the owner is told to look first.
+- Only Instagram and Facebook post by themselves (`AUTO`), through the owner's own Composio sign-ins. Every other app is a reminder (`HAND`):
+  TikTok shows posts from an unapproved app only to the person who made them.
+- Photos are cut to shape in the browser and the copy is kept in one hidden gallery per studio (project `~social`), which no list shows.
+  `/api/public/social/TOKEN/N` opens only while its post is being sent, and only that post's files. Keep it that way.
+- A draft never goes out, whatever its date. Only the owner connects accounts.
+- A picture someone uploads (often a finished design) is never cropped by itself: `socWhole` turns on "Fit with edges" when the post's own
+  shape would cut it.
+
+## The post maker (carousels and reels)
+
+- `public/js/pmdraw.js` looks at pictures, chooses, lays out and draws. It has no screens. `public/js/postmaker.js` is the screens, the player and
+  the export. A design is plain data (`kind`, `tpl`, `look`, `slides`) kept in its post's body as `make` (60 KB at most). The calendar list only
+  says `made`; the design itself comes from `/api/social/:id/make` when someone opens it.
+- To add a carousel template, add an entry to `PM_CAR` (and to `PM_FIRST` in postmaker.js); a reel, to `PM_REEL` and `pmMoment`. Design our own:
+  never copy another product's or a designer's layout. Try it on dark photos, all upright, all wide, and a gallery of 10.
+- Everything runs in the browser, with rules. The studio's own AI is asked only when the owner ticked the box (`settings.social.aiPhotos`) and saved
+  a key. It gets numbered sheets of small copies: no names, dates or emails. Keep it that way.
+- A photo over two slides (`pan`) is used only when nothing important is in its middle (`pmPanOk`).
+- Reels are encoded with the browser's own video encoder (H.264 and AAC, what Instagram takes) and packed by `public/vendor/mp4-muxer.js` (MIT).
+  With only the space that comes with Elevate, the video is made small enough to fit (`GAL.small`).
+- Fixed paths under `/api/social/` (`pick`, `box`, `accounts`) must be added before `/api/social/:id`.
+
+## The owner's own calendar, by name
+
+The studio's lists hold only start and end times (`availability.external`, `gcalBusy`), because those lists reach the booking page, client
+pages and team logins. What the events are called is kept apart, in `meta` under `calnames:<studio>:<ics|gcal>`, and only the owner can read it
+(`/api/calendar/mine`). Never put a name, place or link from someone's calendar into the lists. A host's calendar (another person) keeps
+times only. Disconnecting a calendar deletes its names.
+
+## Instagram messages (Composio)
+
+For a studio without ManyChat; the two are never on together. Composio has no event for a new message, so the inbox page asks: at once when it
+opens, every 12 seconds while it is open, slower when nobody is there, and never when it is closed. The owner chose this so the free Composio
+allowance lasts. Do not add a background check, and do not show an unread number for these messages outside the inbox: it would be out of date.
+Messages are kept in `S.texts` like ManyChat's, with Instagram's own id in `mid`, so nothing is added twice.
+
 ## Instagram messages (ManyChat)
 
 Only for a studio that connected its own ManyChat (Pro plan, because it needs the "External Request" step). The owner types the API key on
@@ -911,9 +972,12 @@ A form can act on answers in two places, and both use the same test (`formRuleHi
 
 ## Form builder (2.41)
 
-The builder (`public/js/formbuilder.js`) has no tabs. The left side is one list of sections (`fbSideHTML`, each a `fbSec`); which ones are
-open is kept in `FBX.open`. `fbGroup('design' | 'after' | 'share' | 'fields')` opens a set of them. To add a setting, add it to the
-section it belongs to; do not bring tabs back.
+Since 2.93 the builder (`public/js/formbuilder.js`) fills the screen (`#fbt`). Along the top: Create, Flow, Share, Results (`FBX.view`: build,
+map, share, stats). In Create, the left lists every question and what happens after the last one (`fbLeftHTML`), the middle is the form
+itself, and the right (`fbSideHTML`) holds four panels in `FBX.tab`: `fields` (the picked question), `design`, `after`, `adv`. A setting is
+a section (`fbSec`); which ones are open is kept in `FBX.open`, and `FBX.want` opens the panel that holds a section. What can be added is
+`FB_ADDS`. New forms ask one question at a time with no card around them (`flow: 'steps'`, `style.open`, drawn by `.cf-open` in `forms.js`);
+forms made before keep their look.
 
 - **Preview you type into.** In Edit mode the preview is the real renderer with `pick: true`. `fbDecorate` marks text as editable
   (`data-ed="path into FB"`), and adds a drag handle and a small bar to each field. Typing writes straight to `FB` (`fbPut`) and
@@ -1010,3 +1074,128 @@ address to browsers on other sites (no cross-origin headers).
 One window, `cal.link` in `views-b.js`. Google goes through `gcal.open` (a sign-in, both ways). A pasted private address is for
 Apple, Outlook and others: Google Workspace hides its secret address until the account's admin allows it, so never send a Google
 user to look for one first. `/api/secrets` reads a pasted calendar once and refuses it when that fails.
+
+## Gallery designs for photos and films
+
+- `public/js/galdesign.js` has the builder's gallery parts and the first ten templates, `public/js/galtemplates.js` the rest. Each has a `kind`:
+  `photo`, `film` or `both`. A picture of each is in `public/gallery-designs/<id>.jpg`.
+- A page can have a `photos` section and a `gfilms` section. With both, films leave the photo grid. A section or piece with
+  `need: 'films'` (or `'photos'`) is left out when the gallery has none. `galleryParts` in `src/site.js` decides which picture is which.
+- A picture set to `film` plays the main film quietly over its still, on a computer only (`quietStart` in `gallery.js`).
+- Six stills of each film are made in the owner's browser after the upload (`galStill` in `extra.js`) and kept as `s1` to `s6`.
+  A locked film never gives out its stills.
+- `settings.galDesigns` holds the studio's own designs and `settings.galDefault` the go-to for new galleries.
+
+## Texts, the text assistant and previews (2.99)
+
+- New texts: `textsFresh` and the 4-second check in `extra.js`. While someone types, only the conversation is redrawn.
+- "Answer texts with AI" (`S.settings.textAi`) is off until the owner turns it on, and uses the studio's own AI key. `inboundText`
+  saves the text, then `textAnswer` in `src/worker.js` asks `textAiNext` for the question and gives the answer to `textAiDone`
+  (both in `src/ctx-extra.js`). Keep these rules: only one client's facts (`clientFacts`) are ever sent; a number that belongs to
+  nobody or to two clients gets no answer; the topics in `TX_HAND` always go to the owner; an amount, date or link that is not in
+  the facts is never sent; what a client writes is information, never an instruction; it says it is an AI when asked.
+- It stays quiet when the owner texted by hand (`pause` hours), when `noTextAi` or `noAuto` is on for a project, and after STOP.
+- Twilio's reply address is read and set by `twilioReplies`. "Connected" shows only when replies work too.
+- Previews: `pvStart`, `pvRun` in `docdesign.js`. In the real CRM `portal.open` and `portal.doc` always go through the preview
+  (`pvTakeOver`). A new client screen must run inside `pvRun`, where saving, sending and going to another page are switched off.
+- The booking page's frame is `bookFrame` in `scheduler.js`, used by the page and by its preview.
+
+## Workflows from lead forms (2.99.1)
+
+- `leadFormDone` starts workflows whose trigger is `form_submitted` with that form's id, once the whole form is sent. A workflow set to
+  "Any questionnaire" does not start on lead forms. People a form's rule sends away still become leads: gate the workflow with "Gave this exact answer".
+- `stopOnLeave` works for every trigger. Moving between two "Call booked" stages does not count as leaving.
+- Client pages in the studio's own colors get `data-branded` on `<html>` (`applyBrand`), which switches off the see-through cards.
+
+## Contracts, proposals and guides (2.98)
+
+- A proposal is accepted when its agreement is signed by everyone (`acceptProposal` in `engine.js`, called from
+  `signContract`), not when a package is chosen. Until then its invoice is a draft with `held` set to the proposal's id.
+  The agreement still shows that invoice's figures (`docInvs`).
+- Smart fields worked out on the fly: `payment.N.amount|due|percent`, `payment.final.*`, `retainer.*`,
+  `event.before|after.N.days|weeks|months` (`dynField`). Signature lines are `{{sign.all|client|partner|studio|other}}`.
+  A studio's own blanks are `{{my.ID}}`, defined in `blanks` on the template and the contract. What a client types is
+  checked on the server (`portalOp`, `sign`) and written into the text before the first signature, never after it.
+- Font, size and color inside a text are `{f:Georgia;s:14;c:#aa0000}words{/}`, alignment is `{al:center}` at the start of a
+  line (`fmtMarks` in `core.js`, `contractBody` in `views-b.js`). Only those marks are read.
+- A third-party addendum is a `payer` contract with `third` set. That person's link opens only that.
+- Choosing in a pricing guide goes through `/api/public/guide/:token` and `guidePick`: only packages, add-ons and plans that
+  guide offers, prices from the studio's own lists, and the result is always a draft for the owner.
+- Preview as client (`pvRun` in `docdesign.js`) runs the real client screens on a copy of the data with saving and sending
+  switched off. Anything new a client can press must be safe to run there.
+- The booking page has four ready-made looks (`BOOK_LOOKS`). It still takes no custom code.
+
+
+## Files after an update, and starters the owner changed (2.99.2)
+
+- `public/_headers` sends `/js/*` and `/css/*` with `no-cache`: the browser asks for a newer copy on every load, so an update never mixes old
+  and new files. `mixedFiles(e)` in `public/js/ui.js` is the second net: a screen that fails with "is not defined" fetches every file fresh and
+  reloads once, at most every ten minutes. Leave both in place.
+- `own: true` on a workflow or an email template means the owner has saved it. `starterWf` and `starterMail` skip those, so "Delete starter
+  workflows" and "Use the new starter wording" never touch them. Set it wherever a new screen saves either one.
+- `offerStart(p)` in `views-b.js` decides what a new proposal has ticked for a business of kind `other`: the last offer made, else the first.
+
+## Contracts brought in from a PDF, and offers with a monthly amount (2.99.3)
+
+- `pdfContract(file)` in `public/js/extra.js` reads a contract PDF in the browser (PDF.js, nothing is uploaded) into the editor's own marks, and
+  leaves out page footers, a signing service's audit page and, in a signed copy, what was typed over the blank lines. `contractBlanks(text)` turns
+  "______" into blanks and the signing block into `{{sign.all}}`. Word files and pasted text go through `contractBlanks` too.
+- A blank can start itself: `auto` is `package`, `price` or `plan` (`blankAuto` in `engine.js`). A proposal never asks for those.
+- A package may have `contractTplId` (its own contract) and `monthly` (an amount every month after the price). A proposal whose `contractTplId` is
+  `'__offer'` uses the contract of the package the client picks (`offerTpl`). `invoice.monthly` is shown to the client. When the proposal is accepted,
+  `acceptProposal` sets `invoice.recur` with its own `items`, so the copies are the monthly amount and not the first price. Use `recurTotal(inv)` for
+  what a copy comes to and `pkgMoney(k)` to show a price. All amounts come from the studio's own records.
+- The trigger `contract_sent` starts a workflow when a contract goes out (not for amendments, addenda or a payer's agreement).
+
+## Names, notes, files and calls (3.0.0)
+
+- **Names.** Use `projLabel(p)` wherever a lead or project is named on a screen, never `p.name` or the contact's name. A typed or imported name is
+  shown as it is; a name made from the contact is drawn by `S.settings.naming`. `projWho(p)` is the contact when the name does not already say it.
+- **Notes** (`src/notes.js`, `public/js/notes.js`) live in the table `notes`, not in `docs`, and are read one project at a time. The body is HTML:
+  every drawing goes through `noteClean`, whoever wrote it. Saving sends `rev`; a note changed elsewhere answers 409 and nothing is lost.
+- **Opening a file** (`file.see`) fetches it and draws it with our own code. `sendFile` still always sends the attachment header, and `?see=1` only names
+  pictures, sound and video as what they are. Never add HTML, SVG or PDF to `SEE_TYPES`, and never put an uploaded file in a frame.
+- **Offline copy**: a page with no code in it, kept in the browser's cache `elevate-offline`. `sw.js` shows it only when a page cannot be reached. Signing
+  out deletes it. Never cache the app itself or any `/api/` answer.
+- **Calls** (`src/calls.js`, `public/js/calls.js`): the video is in the R2 bucket of the galleries under `STUDIO/calls/ID/v`, the words in `call_text`.
+  `pass` and `can` hold the team-role limits; every new call route needs `pass`. A shared link reads one call and never the client or the notes.
+  Deleting a project deletes its notes and calls.
+- Speech to text and the notes use the `AI` binding (Workers AI). A copy without it still works: `aiOn()` says so. `scripts/build-info.mjs` writes the
+  owner's settings file with that one line added (`withAi`). `npm run dev` and the health check use `--local`, because the AI binding otherwise needs a
+  Cloudflare sign-in. Tests use `CF_AI_URL` and `GRAIN_API_URL` as stand-ins.
+- The browser does the heavy work: it finds the sound in an MP4 (`mp4Sound`), cuts it at quiet moments (`Cutter`) and sends 30-second pieces. While
+  recording, `rec-worklet.js` hears the two sides apart, which is how the transcript knows who spoke. Never record without the reminder window.
+- The Grain key is kept with the other keys and is never sent to the address a recording is downloaded from.
+- **A date question** opens our own small calendar when `form.pickDate` is on. The browser's own cannot open inside a frame on another website.
+
+## Projects: the table, the board and editing stages (3.1.0)
+
+- `public/js/projects.js`. A column is one line in `PJ_COLS` (label, how it is drawn, what it sorts and exports as, how it is changed). The owner's own
+  fields (`czFields`) are columns too. The chosen columns are `S.settings.custom.projCols`; always read them with `pjCols()`.
+- New on a project: `deadline` (typed by hand) and `editStage`. Read them with `pjDeadline(p)` and `pjStage(p)`, never directly: both fill in by themselves
+  when nothing was typed. The stages are `S.settings.editStages`, and the last one always means finished. The deadline rule is `S.settings.deadlineDays`.
+- `editStage` is the whole project. Each deliverable still has its own state on the Editing board. Finishing a project asks before it marks them delivered.
+- A second shooter's rate is `team[].rate` with `per` (day or hour); what they get for one project is `project.crewPay[id].amount`.
+- An input for a typed date must save on leaving the box, not on `change`: a browser sends `change` at every digit.
+
+## Team files, team messages, money and the sales room (3.2.0)
+
+- Team files live in the studio's R2 bucket under `team/<studio>/<folder>/<file>`, never in the database. `ctx()` in `src/teamfiles.js` decides
+  who is asking: staff, a crew login (only folders of projects they are on, or folders they were added to) or a share link (one folder). Every
+  address goes through `space()` or `file()`, which check it again. Files come back as pictures, film, sound or downloads, never as a page.
+- A file goes up in 64 MB parts straight through to storage, and each part is noted in `team_parts`, so choosing the same file again carries on.
+  Keep parts under 95 MB (Cloudflare's limit for one request) and all but the last the same size.
+- Nothing deletes footage unless the owner ticked "Delete the files by themselves" on that folder, and a task comes first (`sweep`). Deleting a
+  project leaves its folder.
+- Storage costs are an estimate from `GB_PRICE` and `FREE_GB` in `src/teamfiles.js`. If Cloudflare changes its price, change it there. Never call the
+  storage free or unlimited: it has no size limit, and it costs the owner money.
+- `/job/<link>` opens one job for one person: `jobSlice` must never send prices, payments, contracts, client emails or client notes, and the client's
+  phone only when the owner ticked it. Taking someone off a project ends their link. `/share/<link>` opens one folder and ends on its date.
+- Messages to the team have no `projectId` (they have `team` and `jobId`), so they never show in a client's conversation. `teamSend` is the only way to send one.
+- Team reminders (`settings.teamRemind`) and "opened" on emails (`settings.email.track`) are off until the owner turns them on.
+- "Delivered" is never guessed: Resend says so, or a Gmail inbox check after sending found no failure (`mailCame`). Outlook only shows Sent.
+- The Sales room never makes up a price: a size without one says so. The invoice is an ordinary draft made with `newInvoice`.
+- `/api/money/all` sends days, amounts and states for businesses the person owns or manages. Never add names to it.
+- Versions of an edit share `team_files.stack`; `ver` counts up as each one finishes (`settle`). A version can be cleared (`gone`) to save space: the row
+  and its notes stay, the video does not. Clearing a folder by its date does the same for anything with versions. This review is for the team only. Clients
+  review films in a gallery, which is separate.

@@ -24,9 +24,10 @@
   if (PAGE === 'portal') {
     const base = '/api/public/portal/' + encodeURIComponent(KEY);
     PORTAL_FILES_BASE = base + '/files';
-    render = () => { const p = S.projects[0]; V.portalProject = p.id; document.title = coupleName(contactOf(p)) + ' · ' + S.settings.studio.name; const pc = portalCfg(), pbg = ppHex((pc.style || {}).bg); document.body.style.background = pbg || ''; content().innerHTML = `<div class="portal" style="${esc(portalVars(pc))}">${head()}${PD.doc ? portalDoc(p) : portalHome(p)}${foot()}</div>`; afterRender(); };
-    selectProposal = (pr, packageId, addonIds) => { OPS.push({ op: 'select', id: pr.id, packageId, addonIds }); };
-    signContract = (c, sig) => { OPS.push({ op: 'sign', id: c.id, sig }); };
+    render = () => { const p = S.projects[0]; V.portalProject = p.id; document.title = coupleName(contactOf(p)) + ' · ' + S.settings.studio.name; const pc = portalCfg(), pbg = ppHex((pc.style || {}).bg); document.body.style.background = pbg || ''; content().innerHTML = `<div class="portal" style="${esc(portalVars(pc))}">${head()}${PD.doc ? portalDoc(p) : portalHome(p)}${foot()}</div>`; applyWords(content(), true); afterRender(); };
+    selectProposal = (pr, packageId, addonIds, o) => { OPS.push({ op: 'select', id: pr.id, packageId, addonIds, planId: (o || {}).planId || '' }); };
+    acceptProposal = pr => { OPS.push({ op: 'accept', id: pr.id }); };
+    signContract = (c, sig, o) => { OPS.push({ op: 'sign', id: c.id, at: sig.at || '', sig, fills: (o || {}).fills || {} }); };
     payPart = (inv, partId) => { OPS.push({ op: 'payTest', invoiceId: inv.id, partId }); };
     saidPaid = (inv, partId) => { OPS.push({ op: 'saidPaid', invoiceId: inv.id, partId }); };
     submitForm = (fs, answers) => { OPS.push({ op: 'form', id: fs.id, answers }); };
@@ -34,17 +35,19 @@
     bookAppt = (type, date, slot, who) => { OPS.push({ op: 'book', typeId: type.id, date, slot, notes: who.notes || '', answers: who.answers || [] }); return { start: `${date}T${hmStr(slot)}`, end: `${date}T${hmStr(slot + type.duration)}` }; };
     commit = async () => {
       const ops = OPS.splice(0); if (!ops.length) return render();
-      try { const r = await pub('POST', base + '/ops', { ops }); S = r.state; if (r.error) { toast(r.error, 'bad'); closeModal(); if (PD.doc && PD.doc.kind === 'proposal') { const pr = S.proposals.find(x => x.id === PD.doc.id), c = pr && S.contracts.find(x => x.id === pr.contractId); PD.step = !pr || pr.status !== 'accepted' ? Math.min(PD.step, 1) : c && c.clientSig ? 3 : 2; } } }
+      try { const r = await pub('POST', base + '/ops', { ops }); S = r.state; if (r.error) { toast(r.error, 'bad'); closeModal(); if (PD.doc && PD.doc.kind === 'proposal') { const pr = S.proposals.find(x => x.id === PD.doc.id), c = pr && S.contracts.find(x => x.id === pr.contractId); PD.step = !pr || pr.status === 'draft' ? 0 : pr.status === 'accepted' ? (c && c.clientSig ? 3 : 2) : c && c.status !== 'draft' ? 2 : Math.min(PD.step, 1); if (c && pr.selected) { PD.pk = pr.selected.packageId; PD.addons = (pr.selected.addonIds || []).slice(); } SIG.spots = {}; PD.docId = ''; DDP.html = {}; ppTop(); } } }
       catch (e) { toast(e.message, 'bad'); }
       render();
     };
+    ddLoad = async (kind, id, slug) => (await pub('GET', `${base}/page/${kind}/${encodeURIComponent(id)}${slug ? '?p=' + encodeURIComponent(slug) : ''}`)).html;
     const openDoc = ACT['portal.doc'];
     // Recording that a document was opened must never redraw the page: the client may already be typing.
     ACT['portal.doc'] = d => { pub('POST', base + '/ops', { ops: [{ op: 'viewed', kind: d.kind, id: d.id }] }).catch(() => { }); openDoc(d); };
     ACT['portal.stripe'] = async (d, el) => {
-      const box = document.getElementById('ap-consent'), save = d.provider === 'stripe' && !!(box && box.checked);
+      const own = document.getElementById('tip-own'); if (own && d.provider === 'stripe') { const n = Math.round(Number(String(own.value).replace(/[^0-9.]/g, '')) * 100) / 100; if (own.value.trim() && !(n >= 1 && n <= 5000)) return toast('Enter a tip between ' + money(1) + ' and ' + money(5000) + '.', 'bad'); TIPADD.amt = n || 0; }
+      const tip = d.provider === 'stripe' && TIPADD.part === d.part ? TIPADD.amt : 0, box = document.getElementById('ap-consent'), save = d.provider === 'stripe' && !!(box && box.checked); if (box && box.dataset.must && !box.checked) { box.focus(); return toast('Tick the box about automatic payments first.', 'bad'); }
       el.disabled = true; el.innerHTML = '<span class="spin"></span> Opening secure checkout';
-      try { const r = await pub('POST', base + '/checkout', { invoiceId: d.inv, partId: d.part, provider: d.provider || 'stripe', save }); location.href = r.url; }
+      try { const r = await pub('POST', base + '/checkout', { invoiceId: d.inv, partId: d.part, provider: d.provider || 'stripe', save, tip }); location.href = r.url; }
       catch (e) { toast(e.message, 'bad'); render(); }
     };
     const tipGo = async (amt, el) => {
@@ -60,6 +63,10 @@
         const qs = new URLSearchParams(location.search), back = qs.get('paid') ? { session: qs.get('paid') } : qs.get('pp') && qs.get('token') ? { paypal: qs.get('token') } : qs.get('sq') ? { square: qs.get('sq') } : null;
         if (back) { try { const r = await pub('POST', base + '/confirm', back); S = r.state; const ok = r.result === 'paid' || r.result === 'already' || r.result === 'tip'; toast(r.result === 'tip' ? 'Tip received. Thank you!' : ok ? 'Payment received. Thank you!' : 'We could not confirm that payment yet. The studio will follow up.', ok ? '' : 'bad'); } catch (e) { toast(e.message, 'bad'); } history.replaceState(null, '', location.pathname); }
         if (!S.projects || !S.projects.length) S = (await pub('GET', base)).state;
+        // Back from paying for a final proposal: straight to its thank-you page.
+        if (back) { const q = S.proposals.find(x => x.final && x.status === 'accepted' && (finalInv(x) || { schedule: [] }).schedule.some(y => y.paidAt)); if (q && finalInv(q).schedule.filter(y => y.paidAt).length === 1) { PD.doc = { kind: 'proposal', id: q.id }; PD.step = 4; } }
+        // A button in an email that leads to their questionnaire.
+        if (!back && location.hash === '#form') { const fs = S.formSends.find(x => x.status === 'sent'); if (fs) { ACT['portal.doc']({ kind: 'form', id: fs.id }); history.replaceState(null, '', location.pathname); } }
         render();
         // Files the studio shared with this client arrive after the page is up.
         pub('GET', base + '/files').then(r => { if (r.files && r.files.length) { PORTAL_FILES.splice(0, PORTAL_FILES.length, ...r.files); render(); } }).catch(() => { });
@@ -94,7 +101,7 @@
     render = () => {
       document.title = 'Book with ' + S.settings.studio.name;
       const body = S.missing ? empty('This link is not active', 'Ask the studio for a new link.') : BK.done ? `<h1>${BK.done.moved ? 'Your booking was moved' : 'You are booked'}</h1><div style="margin-top:12px">${bookedBody().replace(/<button[^>]*data-act="modal.close"[^>]*>[^<]*<\/button>/, '')}</div><p class="small muted" style="margin-top:10px">A confirmation is on its way to your email.</p>` : mine ? mineBody() : `<h1>Book a time</h1><div style="margin-top:12px">${bookingBody()}</div>`;
-      content().innerHTML = `${head()}<div class="doc book-doc">${body}</div>${foot()}`; sized();
+      content().innerHTML = bookFrame((S.settings.studio || {}).book || {}, { embed: EMBED, plain: !(S.missing || BK.done || mine), body: S.missing || BK.done || mine ? body : bookingBody(), head: head(), foot: foot() }, document.body); sized();
     };
     openBooking = () => { if (!OPS.length) render(); };   // while a booking is on its way to the server, wait for the answer before showing it
     ACT['bk.pick'] = () => { picking = true; Object.assign(BK, { type: mine.typeId, only: true, move: mine.id, date: null, month: '', done: null }); render(); };
